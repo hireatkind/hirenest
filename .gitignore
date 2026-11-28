@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+dist-server.js
+coverage/
+.DS_Store
+*.log
+.claude/
+.env*
+!.env.example
+.data/
+.aistudio/

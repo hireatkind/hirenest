@@ -1,0 +1,655 @@
+@import "tailwindcss";
+
+@theme {
+  /* Zapier-inspired type system (see DESIGN.md): display face for hero moments, Inter for everything else */
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Inter Tight', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Brand blue (#1D5FD1 is the single CTA accent) */
+  --color-brand-50: #EEF4FF;
+  --color-brand-100: #DCE8FD;
+  --color-brand-200: #B9D1FB;
+  --color-brand-300: #8AB3F6;
+  --color-brand-400: #4F8EEE;
+  --color-brand-500: #1D5FD1;
+  --color-brand-600: #174DB0;
+  --color-brand-700: #1A56C2;
+  --color-brand-800: #123E8F;
+  --color-brand-900: #0D2C66;
+  --color-brand-950: #081A3D;
+
+  /* Legacy brand names re-pointed to the blue scale so old classes follow the new brand */
+  --color-rich-blue-50: #EEF4FF;
+  --color-rich-blue-100: #DCE8FD;
+  --color-rich-blue-200: #B9D1FB;
+  --color-rich-blue-300: #8AB3F6;
+  --color-rich-blue-400: #4F8EEE;
+  --color-rich-blue-500: #1D5FD1;
+  --color-rich-blue-600: #1D5FD1;
+  --color-rich-blue-700: #1A56C2;
+  --color-rich-blue-800: #123E8F;
+  --color-rich-blue-900: #0D2C66;
+  --color-rich-blue-950: #14213D;
+
+  /* Tailwind's cool palettes remapped to warm equivalents, so hardcoded
+     slate/indigo/violet/blue classes across pages adopt the warm cream + navy + blue system */
+  --color-white: #FFFEFB;
+  --color-black: #14213D;
+
+  --color-slate-50: #F8F4F0;
+  --color-slate-100: #F0EBE4;
+  --color-slate-200: #E3DDD3;
+  --color-slate-300: #C5C0B1;
+  --color-slate-400: #A39F92;
+  --color-slate-500: #858175;
+  --color-slate-600: #605D52;
+  --color-slate-700: #46423B;
+  --color-slate-800: #1E2C4A;
+  --color-slate-900: #14213D;
+  --color-slate-950: #0C1424;
+
+  --color-gray-50: #F8F4F0;
+  --color-gray-100: #F0EBE4;
+  --color-gray-200: #E3DDD3;
+  --color-gray-300: #C5C0B1;
+  --color-gray-400: #A39F92;
+  --color-gray-500: #858175;
+  --color-gray-600: #605D52;
+  --color-gray-700: #46423B;
+  --color-gray-800: #1E2C4A;
+  --color-gray-900: #14213D;
+
+  --color-indigo-50: #EEF4FF;
+  --color-indigo-100: #DCE8FD;
+  --color-indigo-200: #B9D1FB;
+  --color-indigo-300: #8AB3F6;
+  --color-indigo-400: #4F8EEE;
+  --color-indigo-500: #1D5FD1;
+  --color-indigo-600: #174DB0;
+  --color-indigo-700: #1A56C2;
+  --color-indigo-800: #123E8F;
+  --color-indigo-900: #0D2C66;
+
+  --color-violet-50: #EEF4FF;
+  --color-violet-100: #DCE8FD;
+  --color-violet-200: #B9D1FB;
+  --color-violet-300: #8AB3F6;
+  --color-violet-400: #4F8EEE;
+  --color-violet-500: #1D5FD1;
+  --color-violet-600: #174DB0;
+  --color-violet-700: #1A56C2;
+
+  --color-purple-50: #EEF4FF;
+  --color-purple-100: #DCE8FD;
+  --color-purple-500: #1D5FD1;
+  --color-purple-600: #174DB0;
+  --color-purple-700: #1A56C2;
+
+  --color-blue-50: #EEF4FF;
+  --color-blue-100: #DCE8FD;
+  --color-blue-200: #B9D1FB;
+  --color-blue-300: #8AB3F6;
+  --color-blue-400: #4F8EEE;
+  --color-blue-500: #1D5FD1;
+  --color-blue-600: #174DB0;
+  --color-blue-700: #1A56C2;
+  --color-blue-800: #123E8F;
+
+  /* Warm neutral ladder (cream -> navy) */
+  --color-cream: #FFFEFB;
+  --color-cream-soft: #F8F4F0;
+  --color-ink: #14213D;
+  --color-ink-soft: #1E2C4A;
+  --color-ink-mid: #36342E;
+  --color-body: #605D52;
+  --color-body-mid: #939084;
+  --color-mute: #C5C0B1;
+
+  --animate-marquee: marquee 40s linear infinite;
+}
+
+@layer base {
+  :root {
+    --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: 'Inter Tight', 'Inter', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Zapier-inspired primitives */
+    --zp-brand: #1D5FD1;
+    --zp-brand-hover: #174DB0;
+    --zp-brand-text: #1A56C2;
+    --zp-canvas: #FFFEFB;
+    --zp-canvas-soft: #F8F4F0;
+    --zp-ink: #14213D;
+    --zp-ink-soft: #1E2C4A;
+    --zp-ink-mid: #36342E;
+    --zp-body: #605D52;
+    --zp-body-mid: #939084;
+    --zp-mute: #C5C0B1;
+
+    /* Light surface mapping: warm cream, never pure white */
+    --app-bg: #F8F4F0;        /* canvas-soft */
+    --bg: #FFFEFB;            /* canvas */
+    --surface: #FFFEFB;       /* canvas */
+    --bg-subtle: #F8F4F0;     /* canvas-soft */
+    --bg-hover: #F4EFE9;
+    --border: #E6E0D6;
+    --border-strong: #C5C0B1; /* mute */
+    --track: #EFE9E1;
+
+    /* Light text mapping: logo navy, never pure black */
+    --text-primary: #14213D;   /* ink */
+    --text-secondary: #605D52; /* body */
+    --text-tertiary: #716E64;  /* body, darkened for AA on cream */
+    --text-button-sec: #14213D;
+
+    /* Primary & accent: the single blue */
+    --primary-bg: #1D5FD1;
+    --primary-hover: #174DB0;
+    --primary-text: #FFFEFB;
+    --accent: #1A56C2;             /* blue for text/indicators, AA on cream */
+    --focus-ring: rgba(29, 95, 209, 0.18);
+    --focus-border: #1D5FD1;
+    --row-selected-bg: #EEF4FF;
+    --row-selected-bar: #1D5FD1;
+    --highlight-soft: #E6EFFE;
+    --marker-new: #1D5FD1;
+    --header-band-bg: #F8F4F0;
+    --drawer-header-bg: #F8F4F0;
+    --ai-block-bg: #F4F8FF;
+    --ai-block-border: #CFDFFC;
+
+    /* Sidebar: logo navy with blue active indicator */
+    --sidebar-bg: #14213D;
+    --sidebar-border: rgba(255, 254, 251, 0.08);
+    --sidebar-text: #EDE7DF;
+    --sidebar-muted: #A39F92;
+    --sidebar-hover: rgba(255, 254, 251, 0.06);
+    --sidebar-active-bg: rgba(29, 95, 209, 0.16);
+    --sidebar-active-bar: #1D5FD1;
+    --sidebar-active-text: #FFFEFB;
+
+    /* Semantic soft-tint tokens, warmed to sit on cream */
+    --status-success: #1F6B45;
+    --status-success-bg: #E8F2E6;
+    --status-success-dot: #2F9461;
+    --status-warning: #8A5300;
+    --status-warning-bg: #FCEFD6;
+    --status-warning-dot: #D99A2B;
+    --status-danger: #B3261E;
+    --status-danger-bg: #FBE8E4;
+    --status-danger-dot: #D93A2B;
+    --status-info: #36342E;
+    --status-info-bg: #EFE9E1;
+    --status-info-dot: #605D52;
+    --status-neutral: #605D52;
+    --status-neutral-bg: #EFE9E1;
+    --status-neutral-dot: #939084;
+    --warning: #D99A2B;
+
+    /* Extended stage / source chips */
+    --chip-storm-blue-text: #36342E;
+    --chip-storm-blue-bg: #EFE9E1;
+    --chip-storm-blue-dot: #939084;
+    --chip-rich-blue-text: #1A56C2;
+    --chip-rich-blue-bg: #E6EFFE;
+    --chip-rich-blue-dot: #1D5FD1;
+    --chip-sky-text: #7A4A1E;
+    --chip-sky-bg: #F7EADB;
+    --chip-sky-dot: #C98A4B;
+    --chip-teal-text: #1E6358;
+    --chip-teal-bg: #E4F1EC;
+    --chip-teal-dot: #2A9D8F;
+
+    /* Chart & category palette (in order) */
+    --cat-1: #1D5FD1; /* blue */
+    --cat-2: #14213D; /* ink */
+    --cat-3: #C98A4B; /* sand */
+    --cat-4: #939084; /* body-mid */
+    --cat-5: #2A9D8F; /* teal */
+    --cat-6: #D99A2B; /* amber */
+
+    --shadow-floating: 0 12px 32px rgba(20, 33, 61, 0.12);
+    --radius-card: 12px;
+    --radius-control: 8px;
+  }
+
+  .dark {
+    --app-bg: #0C1424;
+    --bg: #111B30;
+    --surface: #111B30;
+    --bg-subtle: #16213A;
+    --bg-hover: #1B2742;
+    --border: #26344F;
+    --border-strong: #34445F;
+    --track: #1F2B44;
+
+    --text-primary: #F8F4F0;
+    --text-secondary: #C5C0B1;
+    --text-tertiary: #9E998C;
+    --text-button-sec: #F8F4F0;
+
+    --primary-bg: #1D5FD1;
+    --primary-hover: #3A7BE6;
+    --primary-text: #FFFEFB;
+    --accent: #4F8EEE;
+    --focus-ring: rgba(29, 95, 209, 0.28);
+    --focus-border: #4F8EEE;
+    --row-selected-bg: rgba(29, 95, 209, 0.12);
+    --row-selected-bar: #1D5FD1;
+    --highlight-soft: rgba(29, 95, 209, 0.14);
+    --marker-new: #4F8EEE;
+    --header-band-bg: #111B30;
+    --drawer-header-bg: #16213A;
+    --ai-block-bg: #16213A;
+    --ai-block-border: #26344F;
+
+    --sidebar-bg: #09101E;
+    --sidebar-border: #1B2742;
+    --sidebar-text: #EDE7DF;
+    --sidebar-muted: #A39F92;
+    --sidebar-hover: rgba(255, 254, 251, 0.06);
+    --sidebar-active-bg: rgba(29, 95, 209, 0.18);
+    --sidebar-active-bar: #1D5FD1;
+    --sidebar-active-text: #FFFEFB;
+
+    --status-success: #8FD6A8;
+    --status-success-bg: rgba(47, 148, 97, 0.18);
+    --status-success-dot: #4FBF84;
+    --status-warning: #F5C66B;
+    --status-warning-bg: rgba(217, 154, 43, 0.18);
+    --status-warning-dot: #E7AE45;
+    --status-danger: #F5A39A;
+    --status-danger-bg: rgba(217, 58, 43, 0.18);
+    --status-danger-dot: #E8594B;
+    --status-info: #E3DDD3;
+    --status-info-bg: rgba(197, 192, 177, 0.14);
+    --status-info-dot: #C5C0B1;
+    --status-neutral: #C5C0B1;
+    --status-neutral-bg: rgba(147, 144, 132, 0.18);
+    --status-neutral-dot: #939084;
+
+    --chip-storm-blue-text: #E3DDD3;
+    --chip-storm-blue-bg: rgba(147, 144, 132, 0.18);
+    --chip-storm-blue-dot: #C5C0B1;
+    --chip-rich-blue-text: #8AB3F6;
+    --chip-rich-blue-bg: rgba(29, 95, 209, 0.16);
+    --chip-rich-blue-dot: #4F8EEE;
+    --chip-sky-text: #E8BE8F;
+    --chip-sky-bg: rgba(201, 138, 75, 0.18);
+    --chip-sky-dot: #C98A4B;
+    --chip-teal-text: #7FD8C9;
+    --chip-teal-bg: rgba(42, 157, 143, 0.18);
+    --chip-teal-dot: #2A9D8F;
+
+    --shadow-floating: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+
+  html {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    background-color: var(--app-bg);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--app-bg);
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+    color: var(--text-primary);
+  }
+
+  ::selection {
+    background: rgba(29, 95, 209, 0.22);
+    color: var(--text-primary);
+  }
+
+  .font-mono,
+  .tabular-nums,
+  code,
+  pre {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Tables: white surface with 1px Storm 200 border, header Storm 25 with 12px uppercase Storm 500 labels, rows 44px */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    line-height: 20px;
+    background-color: var(--surface);
+  }
+
+  thead {
+    background-color: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+  }
+
+  thead th {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    padding: 10px 16px;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  tbody tr {
+    height: 44px;
+    border-bottom: 1px solid var(--border);
+    transition: background-color 120ms ease-out;
+  }
+
+  tbody tr:hover {
+    background-color: var(--bg-hover);
+  }
+
+  tbody tr[data-selected="true"],
+  tbody tr.row-selected {
+    background-color: var(--row-selected-bg);
+    box-shadow: inset 2px 0 0 0 var(--row-selected-bar);
+  }
+
+  tbody td {
+    padding: 10px 16px;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--text-primary);
+    vertical-align: middle;
+  }
+}
+
+/* Type scale utilities (strict 6-step scale) */
+.type-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.type-table-header {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.type-secondary {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.type-body {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.type-section-title {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.type-page-title {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.type-greeting {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Atmosphere: workspace dashboard header band in cream with a faint 24px warm dot grid */
+.dashboard-header-band {
+  background-color: var(--header-band-bg);
+  background-image: radial-gradient(rgba(147, 144, 132, 0.22) 1px, transparent 1px);
+  background-size: 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+/* Section titles preceded by a 16×3px bar in sky #88BDF2 (section titles only) */
+.section-title-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-title-bar::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  height: 3px;
+  border-radius: 1.5px;
+  background-color: var(--zp-brand);
+  flex-shrink: 0;
+}
+
+/* Brand fill: the single logo-blue accent (Zapier structure, HireNest colour). Kept as a class so existing call sites keep working. */
+.brand-gradient-bg {
+  background-color: var(--zp-brand);
+  background-image: none;
+  transition: background-color 160ms ease-out, transform 160ms ease-out;
+}
+.brand-gradient-bg:hover {
+  background-color: var(--zp-brand-hover);
+}
+
+.brand-gradient-text {
+  /* Logo body -> wing: royal blue into sky */
+  background-image: linear-gradient(90deg, #1D5FD1 0%, #38ACEF 50%, #1D5FD1 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@layer components {
+/* Display type helpers (DESIGN.md: display-xl / display-lg / eyebrow-uppercase) */
+.font-display {
+  font-family: var(--font-display);
+}
+
+.type-display-xl {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: clamp(40px, 6.2vw, 76px);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+}
+
+.type-display-lg {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: clamp(32px, 4.2vw, 48px);
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+}
+
+.type-eyebrow {
+  font-family: var(--font-display);
+  font-size: 13px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Zapier-style buttons for marketing surfaces: 12px radius, never pills */
+.zp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 12px;
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 24px;
+  padding: 12px 22px;
+  transition: background-color 160ms ease-out, color 160ms ease-out, border-color 160ms ease-out, transform 160ms ease-out, box-shadow 160ms ease-out;
+}
+.zp-btn:active { transform: translateY(1px); }
+.zp-btn-primary { background: var(--zp-brand); color: var(--zp-canvas); }
+.zp-btn-primary:hover { background: var(--zp-brand-hover); box-shadow: 0 8px 24px -8px rgba(29, 95, 209, 0.55); }
+.zp-btn-secondary { background: var(--zp-ink); color: var(--zp-canvas); }
+.zp-btn-secondary:hover { background: var(--zp-ink-soft); }
+.zp-btn-tertiary { background: transparent; color: var(--zp-ink); border: 1px solid var(--zp-ink); }
+.zp-btn-tertiary:hover { background: var(--zp-ink); color: var(--zp-canvas); }
+}
+
+/* ── Hero motion ─────────────────────────────────────────────── */
+@keyframes marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes hero-dash {
+  to { stroke-dashoffset: -24; }
+}
+
+@keyframes hero-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.9); opacity: 0; }
+}
+
+@keyframes hero-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+.hero-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(20, 33, 61, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 33, 61, 0.06) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 75%);
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 75%);
+}
+
+.hero-flow-line {
+  stroke-dasharray: 4 8;
+  animation: hero-dash 1.2s linear infinite;
+}
+
+.hero-pulse-ring {
+  animation: hero-pulse 2.4s ease-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.hero-shimmer-text {
+  animation: hero-shimmer 6s linear infinite;
+}
+
+/* Sign-in thread: one pulse travelling the requirement loop */
+@keyframes thread-travel {
+  from { offset-distance: 0%; }
+  to { offset-distance: 100%; }
+}
+
+.thread-pulse {
+  animation: thread-travel 9s linear 1.8s infinite;
+}
+
+.marquee-mask {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+}
+
+/* Motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Minimal scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+
+/* ── Waving ribbon (Bench / Market profile) ───────────────────── */
+@keyframes ribbon-wave {
+  0%, 100% {
+    transform: skewY(0deg) translateY(0);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%);
+  }
+  25% {
+    transform: skewY(-3deg) translateY(-0.5px);
+    clip-path: polygon(0 0, calc(100% - 2px) 10%, calc(100% - 9px) 50%, calc(100% - 2px) 90%, 0 100%);
+  }
+  50% {
+    transform: skewY(0deg) translateY(0.5px);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 50%, 100% 100%, 0 100%);
+  }
+  75% {
+    transform: skewY(3deg) translateY(-0.5px);
+    clip-path: polygon(0 10%, calc(100% - 2px) 0, calc(100% - 9px) 50%, calc(100% - 2px) 100%, 0 90%);
+  }
+}
+@keyframes ribbon-shimmer {
+  from { background-position: 0% 0; }
+  to { background-position: 200% 0; }
+}
+.req-ribbon-wave {
+  transform-origin: left center;
+  background-size: 200% 100%;
+  animation: ribbon-wave 2.2s ease-in-out infinite, ribbon-shimmer 3.2s linear infinite;
+  will-change: transform, clip-path;
+}
+@media (prefers-reduced-motion: reduce) {
+  .req-ribbon-wave { animation: none; clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%); }
+}
+
+/* ── BGV Cloud Badge ───────────────────── */
+@keyframes bgv-cloud-float {
+  0%, 100% {
+    transform: translateY(0);
+    box-shadow: 0 2px 6px rgba(14, 165, 233, 0.45);
+  }
+  50% {
+    transform: translateY(-1.5px);
+    box-shadow: 0 4px 10px rgba(14, 165, 233, 0.6);
+  }
+}
+.req-bgv-cloud {
+  animation: bgv-cloud-float 2.8s ease-in-out infinite;
+  will-change: transform, box-shadow;
+}
+@media (prefers-reduced-motion: reduce) {
+  .req-bgv-cloud { animation: none; }
+}

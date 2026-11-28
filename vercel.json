@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "regions": ["bom1"],
+  "crons": [
+    {
+      "path": "/api/sheet-sync/pull",
+      "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/alerts/run?job=all",
+      "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/ai-interviews/purge",
+      "schedule": "30 4 * * *"
+    }
+  ],
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "{dist-server.js,dist/**,index.html}",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/jobs/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/((?!api/|assets/|favicon\\.ico).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
