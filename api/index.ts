@@ -1,10 +1,11 @@
 import type { Request, Response } from 'express';
+import { getServerApp } from '../server';
 
 export default async function handler(req: Request, res: Response) {
   try {
-    // Prefer pre-bundled ESM server generated during `npm run build` on Vercel
-    const mod = await import('../dist-server.js' as string).catch(() => import('../server'));
-    const app = await mod.getServerApp();
+    // Import the current server source so a stale local dist-server.js cannot
+    // silently serve an older API than the deployed frontend.
+    const app = await getServerApp();
     return app(req, res);
   } catch (err) {
     console.error('[HireNestOS Serverless Error]:', err);
