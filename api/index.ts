@@ -1,10 +1,10 @@
 import type { Request, Response } from 'express';
-import { getServerApp } from '../server';
 
 export default async function handler(req: Request, res: Response) {
   try {
     // Import the current server source so a stale local dist-server.js cannot
     // silently serve an older API than the deployed frontend.
+    const { getServerApp } = await import('../server');
     const app = await getServerApp();
     return app(req, res);
   } catch (err) {
