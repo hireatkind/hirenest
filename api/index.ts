@@ -2,9 +2,9 @@ import type { Request, Response } from 'express';
 
 export default async function handler(req: Request, res: Response) {
   try {
-    // Import the current server source so a stale local dist-server.js cannot
-    // silently serve an older API than the deployed frontend.
-    const { getServerApp } = await import('../server');
+    // The build generates this bundle from the same server.ts commit as the UI.
+    // Keep the import inside the handler so deployment errors return JSON.
+    const { getServerApp } = await import('../dist-server.js');
     const app = await getServerApp();
     return app(req, res);
   } catch (err) {
