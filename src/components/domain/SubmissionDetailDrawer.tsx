@@ -1,5 +1,5 @@
 import { CandidateEmploymentSummary } from './CandidateEmploymentSummary';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { displayClientName } from '../../lib/clientIdentity';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -167,6 +167,10 @@ export const SubmissionDetailDrawer: React.FC<{
   // Recruiter Validation State
   const [valRecord, setValRecord] = useState<SubmissionValidationRecord | null>(null);
   const [savingVal, setSavingVal] = useState(false);
+  const valRecordRef = useRef<SubmissionValidationRecord | null>(null);
+  const skillSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSkillSavesRef = useRef(0);
+  useEffect(() => { valRecordRef.current = valRecord; }, [valRecord]);
   const [generatingAiQuestions, setGeneratingAiQuestions] = useState(false);
   const [newCustomSkill, setNewCustomSkill] = useState('');
   const [newCustomQuestion, setNewCustomQuestion] = useState('');
@@ -236,6 +240,7 @@ export const SubmissionDetailDrawer: React.FC<{
 
   useEffect(() => {
     if (!submission) {
+      valRecordRef.current = null;
       setValRecord(null);
       return;
     }
@@ -265,6 +270,7 @@ export const SubmissionDetailDrawer: React.FC<{
             };
           }
         }
+        valRecordRef.current = finalRecord;
         setValRecord(finalRecord);
         setFollowUpResponseNotes(finalRecord.followUp.responseNotes || '');
       }
@@ -309,7 +315,8 @@ export const SubmissionDetailDrawer: React.FC<{
   const persistValidation = async (
     nextRecord: SubmissionValidationRecord,
     actionLabel: string,
-    toastTitle?: string
+    toastTitle?: string,
+    refresh = true
   ) => {
     setSavingVal(true);
     try {
@@ -318,18 +325,19 @@ export const SubmissionDetailDrawer: React.FC<{
         role,
         action: actionLabel,
       });
+      valRecordRef.current = saved;
       setValRecord(saved);
       queryClient.invalidateQueries({ queryKey: ['submission_validations_map'] });
       queryClient.invalidateQueries({ queryKey: ['submission_validations_vendor'] });
       queryClient.invalidateQueries({ queryKey: ['vendor_submissions_list'] });
       queryClient.invalidateQueries({ queryKey: ['submissions'] });
       queryClient.invalidateQueries({ queryKey: ['admin_submissions'] });
-      refreshAll();
+      if (refresh) refreshAll();
       if (toastTitle) {
         toast({ title: toastTitle, tone: 'success' });
       }
     } finally {
-      setSavingVal(false);
+      setSavingVal(pendingSkillSavesRef.current > 1);
     }
   };
 
@@ -390,37 +398,48 @@ export const SubmissionDetailDrawer: React.FC<{
     newStatus: SkillEvidenceStatus,
     newSnippet?: string
   ) => {
-    if (!valRecord) return;
-    const nextSkills = valRecord.matchSummary.skills.map((item) =>
-      item.skill === skillName
-        ? {
-            ...item,
-            status: newStatus,
-            evidenceSnippet:
-              newSnippet !== undefined
-                ? newSnippet
-                : newStatus === 'recruiter_verified'
-                  ? `Verified by ${profile?.full_name || 'Recruiter'} during validation review.`
-                  : newStatus === 'candidate_confirmed'
-                    ? `Confirmed via candidate/vendor follow-up evidence.`
-                    : item.evidenceSnippet,
-            verifiedBy: profile?.full_name || profile?.email || role,
-            verifiedAt: new Date().toISOString(),
-          }
-        : item
-    );
-    const updated = recomputeMatchSummary({
-      ...valRecord,
-      matchSummary: {
-        ...valRecord.matchSummary,
-        skills: nextSkills,
-      },
-    });
-    await persistValidation(
-      updated,
-      'verify_skill_evidence',
-      `Updated "${skillName}" to ${SKILL_EVIDENCE_STATUS_LABELS[newStatus]}`
-    );
+    pendingSkillSavesRef.current += 1;
+    const run = async () => {
+      try {
+        const current = valRecordRef.current;
+        if (!current || current.submissionId !== submissionId) return;
+        const nextSkills = current.matchSummary.skills.map((item) =>
+          item.skill === skillName
+            ? {
+                ...item,
+                status: newStatus,
+                evidenceSnippet:
+                  newSnippet !== undefined
+                    ? newSnippet
+                    : newStatus === 'recruiter_verified'
+                      ? `Verified by ${profile?.full_name || 'Recruiter'} during validation review.`
+                      : newStatus === 'candidate_confirmed'
+                        ? 'Confirmed via candidate/vendor follow-up evidence.'
+                        : item.evidenceSnippet,
+                verifiedBy: profile?.full_name || profile?.email || role,
+                verifiedAt: new Date().toISOString(),
+              }
+            : item
+        );
+        const updated = recomputeMatchSummary({
+          ...current,
+          matchSummary: { ...current.matchSummary, skills: nextSkills },
+        });
+        await persistValidation(
+          updated,
+          'verify_skill_evidence',
+          `Updated "${skillName}" to ${SKILL_EVIDENCE_STATUS_LABELS[newStatus]}`,
+          false
+        );
+      } catch (error) {
+        toast({ title: 'Evidence update failed', description: error instanceof Error ? error.message : 'Please retry.', tone: 'error' });
+      } finally {
+        pendingSkillSavesRef.current -= 1;
+        if (pendingSkillSavesRef.current === 0) refreshAll();
+      }
+    };
+    skillSaveQueueRef.current = skillSaveQueueRef.current.then(run, run);
+    await skillSaveQueueRef.current;
   };
 
   const handleGenerateMeetingLink = () => {
@@ -1550,6 +1569,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                             <select
                               aria-label={`Evidence status for ${item.skill}`}
                               value={item.status}
+                              disabled={savingVal}
                               onChange={(e) =>
                                 void handleUpdateSkillStatus(
                                   item.skill,

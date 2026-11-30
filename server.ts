@@ -4231,17 +4231,34 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
   // Recruiter Validation & Submission Workflow Endpoints
   // ============================================================================
 
-  app.get('/api/submissions/validation', (_req, res) => {
-    res.json({
-      ok: true,
-      records: enterpriseStore.submissionValidations || {},
-      validations: enterpriseStore.submissionValidations || {},
-    });
+  app.get('/api/submissions/validation', async (_req, res) => {
+    const db = getSupabaseAdmin();
+    if (!db) { res.status(503).json({ error: 'Validation database is unavailable.' }); return; }
+    const records: Record<string, unknown> = {};
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from('enterprise_records')
+        .select('record_key,data')
+        .eq('collection', 'submissionValidations')
+        .order('record_key')
+        .range(from, from + 999);
+      if (error) { res.status(503).json({ error: `Could not load validations: ${error.message}` }); return; }
+      for (const row of data || []) records[row.record_key] = row.data;
+      if (!data || data.length < 1000) break;
+    }
+    res.json({ ok: true, records, validations: records });
   });
 
-  app.get('/api/submissions/validation/:submissionId', (req, res) => {
+  app.get('/api/submissions/validation/:submissionId', async (req, res) => {
     const submissionId = String(req.params.submissionId || '').trim();
-    const record = enterpriseStore.submissionValidations?.[submissionId] || null;
+    const db = getSupabaseAdmin();
+    if (!db) { res.status(503).json({ error: 'Validation database is unavailable.' }); return; }
+    const { data, error } = await db.from('enterprise_records')
+      .select('data')
+      .eq('collection', 'submissionValidations')
+      .eq('record_key', submissionId)
+      .maybeSingle();
+    if (error) { res.status(503).json({ error: `Could not load validation: ${error.message}` }); return; }
+    const record = data?.data || null;
     res.json({
       ok: true,
       record,
@@ -4268,11 +4285,22 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       return;
     }
 
-    enterpriseStore.submissionValidations[subId] = {
+    const savedRecord = {
       ...effectiveRecord,
       submissionId: subId,
       updatedAt: new Date().toISOString(),
     };
+    const db = getSupabaseAdmin();
+    if (!db) { res.status(503).json({ error: 'Validation database is unavailable.' }); return; }
+    const { error: saveError } = await db.from('enterprise_records').upsert({
+      collection: 'submissionValidations',
+      record_key: subId,
+      data: savedRecord,
+      updated_at: savedRecord.updatedAt,
+    }, { onConflict: 'collection,record_key' });
+    if (saveError) { res.status(503).json({ error: `Could not save validation: ${saveError.message}` }); return; }
+    enterpriseStore.submissionValidations[subId] = savedRecord;
+    enterpriseSyncSnapshot.set(`submissionValidations\u0000${subId}`, JSON.stringify(savedRecord));
 
     const effectiveActorName = String(actor?.name || actorName || 'Recruiter');
     const effectiveActorRole = String(actor?.role || actorRole || 'recruiter');

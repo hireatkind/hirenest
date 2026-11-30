@@ -476,7 +476,9 @@ export function buildSubmissionValidationRecord(
     const category: 'mandatory' | 'preferred' =
       idx < Math.max(1, Math.ceil(reqSkills.length * 0.7)) ? 'mandatory' : 'preferred';
 
-    if (prev && (prev.status === 'recruiter_verified' || prev.status === 'candidate_confirmed')) {
+    // A recruiter's explicit decision is the source of truth across reloads,
+    // including "unclear", "not found", and manually confirmed resume evidence.
+    if (prev && (prev.verifiedAt || prev.verifiedBy || prev.status === 'recruiter_verified' || prev.status === 'candidate_confirmed')) {
       return { ...prev, category };
     }
 
@@ -763,34 +765,34 @@ export async function saveSubmissionValidationApi(
   actor?: { name: string; role: string; action: string }
 ): Promise<SubmissionValidationRecord> {
   const normalized = hydrateCompatFields(record);
-  const localMap = loadLocalValidationMap();
-  localMap[normalized.submissionId] = normalized;
-  saveLocalValidationMap(localMap);
-
-  try {
-    await fetch('/api/submissions/validation', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        submissionId: normalized.submissionId,
-        validation: normalized,
-        actor,
-      }),
-    });
-  } catch {
-    // Saved in localStorage as immediate resilient store
+  const response = await fetch('/api/submissions/validation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      submissionId: normalized.submissionId,
+      validation: normalized,
+      actor,
+    }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.ok) {
+    throw new Error(payload?.error || `Could not save validation (HTTP ${response.status}).`);
   }
+  const saved = hydrateCompatFields((payload.validation || payload.record || normalized) as SubmissionValidationRecord);
+  const localMap = loadLocalValidationMap();
+  localMap[saved.submissionId] = saved;
+  saveLocalValidationMap(localMap);
 
   // Mirror the record into Supabase so the DB-enforced admin review gate
   // (04_admin_review_gate.sql) reflects the UI state. Failures are logged
   // but do not break the UI - the gate still blocks any invalid transition
   // at the DB layer regardless.
-  await syncValidationToSupabase(normalized).catch((err) => {
+  await syncValidationToSupabase(saved).catch((err) => {
     // eslint-disable-next-line no-console
     console.warn('[recruiterValidation] Supabase sync failed:', err);
   });
 
-  return normalized;
+  return saved;
 }
 
 async function syncValidationToSupabase(
