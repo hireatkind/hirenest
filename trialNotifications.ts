@@ -67,8 +67,9 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
   }
   const claimed = await sb.rpc("claim_trial_notifications", { p_limit: 25 });
   if (claimed.error) throw claimed.error;
-  summary.claimed = (claimed.data || []).length;
-  for (const event of claimed.data || []) {
+  const events = claimed.data || [];
+  summary.claimed = events.length;
+  const processEvent = async (event: (typeof events)[number]) => {
     const { data: subscription, error } = await sb
       .from("account_subscriptions")
       .select("trial_ends_at,subscription_status,plan_id")
@@ -98,7 +99,7 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
         })
         .eq("id", event.id);
       summary.skipped += 1;
-      continue;
+      return;
     }
     const { data: recipients, error: recipientError } = await sb
       .from("profiles")
@@ -145,7 +146,7 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
     if (current.error) throw current.error;
     if (current.data.processed_at) {
       summary.skipped += 1;
-      continue;
+      return;
     }
     const sent = await sendNotificationEmailViaSmtp({
       to: emails,
@@ -172,6 +173,15 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
     if (result.error) throw result.error;
     if (sent.ok) summary.sent += 1;
     else summary.failed += 1;
-  }
+  };
+  // A bounded pool keeps a backlog within the Vercel request window without
+  // starting every external email request at once.
+  let nextEvent = 0;
+  await Promise.all(Array.from({ length: Math.min(3, events.length) }, async () => {
+    while (nextEvent < events.length) {
+      const event = events[nextEvent++];
+      await processEvent(event);
+    }
+  }));
   return summary;
 }
