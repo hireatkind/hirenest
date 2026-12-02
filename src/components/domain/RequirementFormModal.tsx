@@ -1331,6 +1331,13 @@ export const RequirementFormModal: React.FC<{
             error={fieldErrors.submission_sla_hours}
           />
         </div>
+        <p className="text-[12px] text-[var(--text-tertiary)]">
+          {employmentType === 'full_time'
+            ? 'FTE stays open when this timer ends. Only a HireNest admin can close it.'
+            : employmentType === 'contract' || employmentType === 'contract_to_hire'
+              ? 'This requirement closes automatically when the SLA timer ends.'
+              : 'This requirement stays open until it is closed manually.'}
+        </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Input

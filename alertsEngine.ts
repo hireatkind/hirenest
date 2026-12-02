@@ -246,14 +246,15 @@ export async function runMorningDigest(admin: SupabaseClient): Promise<{ vendors
   return { vendors: vendorsNotified, admins: adminsNotified };
 }
 
-/** Run every ~10 min: auto-close open requirements whose SLA has expired. */
+/** Run every ~10 min: auto-close expired contract (C2C) and contract-to-hire (C2H) requirements. */
 export async function runSlaAutoClose(admin: SupabaseClient): Promise<{ closed: number }> {
   const now = new Date().toISOString();
-  // Find open requirements where opened_at + submission_sla_hours has passed
+  // FTE and part-time requirements remain open until an admin closes them.
   const { data: expired } = await admin
     .from('requirements')
-    .select('id, title, submission_sla_hours, opened_at, client_org_id')
+    .select('id, title, submission_sla_hours, opened_at, client_org_id, employment_type')
     .eq('status', 'open')
+    .in('employment_type', ['contract', 'contract_to_hire'])
     .not('opened_at', 'is', null);
 
   let closed = 0;
@@ -267,12 +268,14 @@ export async function runSlaAutoClose(admin: SupabaseClient): Promise<{ closed: 
     const dedupeKey = `sla-close:${r.id}:${r.opened_at}`;
     if (!(await claim(admin, dedupeKey))) continue;
 
-    const { error } = await admin
+    const { data: updated, error } = await admin
       .from('requirements')
       .update({ status: 'closed', closed_at: now })
       .eq('id', r.id)
-      .eq('status', 'open');
-    if (error) continue;
+      .eq('status', 'open')
+      .in('employment_type', ['contract', 'contract_to_hire'])
+      .select('id');
+    if (error || !updated?.length) continue;
 
     closed++;
 

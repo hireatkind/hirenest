@@ -2,7 +2,6 @@ import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { supabase } from '../../lib/supabase';
 import { CandidateEmploymentSummary } from '../../components/domain/CandidateEmploymentSummary';
 import { NOTICE_OPTIONS } from '../../lib/onboarding';
-import { CandidateResumeActions } from '../../components/domain/CandidateResumeActions';
 import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmploymentPanel';
 import React, { useState, useMemo } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
@@ -75,6 +74,8 @@ import {
   fetchCandidateContacts,
   updateCandidateProfile,
   updateCandidateContacts,
+  uploadCandidateResume,
+  getResumeSignedUrl,
   fetchMatchesForRequirement,
   fetchMatchesForCandidate,
 } from '../../api/candidates';
@@ -94,6 +95,7 @@ import {
 } from '../../api/interviews';
 import { useAuth } from '../../auth/AuthProvider';
 import { mapSupabaseError } from '../../lib/errors';
+import { computeFileSha256, validateResumeFile } from '../../lib/hash';
 import {
   formatCurrency,
   formatLocalDate,
@@ -1993,6 +1995,42 @@ export const VendorCandidateDetailPage: React.FC = () => {
     }
   };
 
+  const handleReplaceResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !cand) return;
+    const err = validateResumeFile(file);
+    if (err) {
+      toast({ title: 'Invalid resume file', description: err, tone: 'error' });
+      return;
+    }
+    try {
+      const hash = await computeFileSha256(file);
+      await uploadCandidateResume(cand.id, file, hash);
+      toast({ title: 'Resume uploaded', tone: 'success' });
+      queryClient.invalidateQueries({ queryKey: ['vendor_candidate_detail', id] });
+    } catch (uploadErr) {
+      toast({
+        title: 'Resume upload failed',
+        description: mapSupabaseError(uploadErr),
+        tone: 'error',
+      });
+    }
+  };
+
+  const handleViewResume = async () => {
+    if (!cand?.resume_path) return;
+    try {
+      const url = await getResumeSignedUrl(cand.resume_path);
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      toast({
+        title: 'Could not open resume',
+        description: mapSupabaseError(err),
+        tone: 'error',
+      });
+    }
+  };
+
   const handleSubmitToRequirement = async () => {
     if (!submitTarget || !cand) return;
     setSubmitting(true);
@@ -2100,11 +2138,20 @@ export const VendorCandidateDetailPage: React.FC = () => {
         } yrs experience`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <CandidateResumeActions
-              key={cand.id}
-              candidate={cand}
-              onUploaded={() => void queryClient.invalidateQueries({ queryKey: ['vendor_candidate_detail', id] })}
-            />
+            {cand.resume_path && (
+              <Button size="sm" variant="outline" onClick={handleViewResume}>
+                View resume
+              </Button>
+            )}
+            <label className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
+              <span>{cand.resume_path ? 'Replace resume' : 'Upload resume'}</span>
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx"
+                onChange={handleReplaceResume}
+                className="hidden"
+              />
+            </label>
             <Button size="sm" onClick={startEdit}>
               Edit candidate
             </Button>

@@ -5042,11 +5042,11 @@ Return JSON array of objects with fields: targetSkill, question.`;
               .filter(Boolean);
 
         // The sheet must not reopen a requirement that was closed / put on hold / filled in the app.
-        // Sheet "open"/"draft" never overrides such a status; sheet "closed"/"on_hold"/"filled" still applies.
+        // Sheet "open"/"draft" never overrides such a status. FTE closure requires an admin in the app.
         const incomingStatus = String(row?.status || 'draft');
         const { data: existingReq } = await adminClient
           .from('requirements')
-          .select('status, description')
+          .select('status, description, employment_type')
           .eq('external_ref', externalRef)
           .maybeSingle();
         // Keep the sheet's "Additional information" notes on the description even if the script omits them.
@@ -5063,6 +5063,9 @@ Return JSON array of objects with fields: targetSkill, question.`;
           !!existingReq &&
           platformManaged.includes(String(existingReq.status)) &&
           (incomingStatus === 'open' || incomingStatus === 'draft');
+        const protectFteStatus =
+          (existingReq?.employment_type === 'full_time' || row?.employmentType === 'full_time') &&
+          (incomingStatus === 'closed' || incomingStatus === 'filled');
 
         const { error: upsertErr } = await adminClient.from('requirements').upsert(
           {
@@ -5080,7 +5083,9 @@ Return JSON array of objects with fields: targetSkill, question.`;
             openings: row?.openings != null ? Number(row.openings) : 1,
             vendor_visible_budget: row?.budget != null ? Number(row.budget) : null,
             currency: row?.currency ? String(row.currency) : 'INR',
-            ...(keepExistingStatus ? {} : { status: incomingStatus }),
+            status: keepExistingStatus || protectFteStatus
+              ? (existingReq?.status || 'draft')
+              : incomingStatus,
           },
           { onConflict: 'external_ref' },
         );

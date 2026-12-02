@@ -1,8 +1,7 @@
 import React from "react";
-import { Input, Select, Textarea } from "../ui/kit";
+import { Input, Select } from "../ui/kit";
 import {
   NOTICE_OPTIONS,
-  expectedCtcGuidance,
   type OnboardingDetails,
   type RegistrationKind,
 } from "../../lib/onboarding";
@@ -18,8 +17,6 @@ export function OnboardingFields({
   kind: RegistrationKind;
   employmentOnly?: boolean;
 }) {
-  const ctcGuidance = expectedCtcGuidance(value.current_ctc, value.expected_ctc);
-  const formatAmount = (amount: number) => amount.toLocaleString(undefined, { maximumFractionDigits: 2 });
   const set = (key: keyof OnboardingDetails, next: string | string[]) =>
     onChange({ ...value, [key]: next });
   const input = (
@@ -111,17 +108,11 @@ export function OnboardingFields({
                   "Current annual CTC (optional)",
                   "number",
                 )}
-                <Input
-                  label="Expected annual CTC (optional)"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={value.expected_ctc}
-                  onChange={(e) => set("expected_ctc", e.target.value)}
-                  hint={ctcGuidance
-                    ? `Guideline (+30% to +45%) ${value.currency} ${formatAmount(ctcGuidance.min)}–${formatAmount(ctcGuidance.max)}`
-                    : undefined}
-                />
+                {input(
+                  "expected_ctc",
+                  "Expected annual CTC (optional)",
+                  "number",
+                )}
                 <Select
                   label="Notice period"
                   value={value.notice_period}
@@ -131,6 +122,8 @@ export function OnboardingFields({
                     ...NOTICE_OPTIONS,
                   ]}
                 />
+                {value.notice_period === "serving" &&
+                  input("last_working_day", "Last working day", "date")}
               </>
             ) : (
               <>
@@ -155,20 +148,12 @@ export function OnboardingFields({
                 />
               </>
             )}
-            {input("last_working_day", "Last working day", "date")}
-            {input("joining_availability", "How soon can you join?")}
-            {value.employment_type === "FTE" && ctcGuidance?.requiresReason && (
-              <div className="sm:col-span-2">
-                <Textarea
-                  label="Reason for expected CTC above 45% (required)"
-                  hint="Describe why the candidate is requesting this amount."
-                  required
-                  rows={2}
-                  value={value.expected_ctc_reason}
-                  onChange={(e) => set("expected_ctc_reason", e.target.value)}
-                />
-              </div>
+            {input(
+              "expected_joining_date",
+              "Expected joining date (if known)",
+              "date",
             )}
+            {input("joining_availability", "How soon can you join?")}
           </div>
           <p className="text-[12px] text-[var(--text-secondary)]">
             Leave current company and current salary/rate blank if you are a

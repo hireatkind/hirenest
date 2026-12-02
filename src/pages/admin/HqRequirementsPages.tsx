@@ -179,6 +179,11 @@ export const HqRequirementsListPage: React.FC = () => {
     let failCount = 0;
     for (const id of selectedIds) {
       try {
+        if ((newStatus === 'closed' || newStatus === 'filled') && profile?.role !== 'admin' &&
+            allRequirements.some((r) => r.id === id && r.employment_type === 'full_time')) {
+          failCount++;
+          continue;
+        }
         await setRequirementStatus({ p_requirement_id: id, p_status: newStatus });
         successCount++;
       } catch {
@@ -645,7 +650,9 @@ export const HqRequirementsListPage: React.FC = () => {
           <Button size="sm" variant="outline" disabled={bulkLoading} onClick={() => handleBulkStatus('on_hold')}>
             Set On Hold
           </Button>
-          <Button size="sm" variant="outline" disabled={bulkLoading} onClick={() => handleBulkStatus('closed')}>
+          <Button size="sm" variant="outline" disabled={bulkLoading ||
+            (profile?.role !== 'admin' && allRequirements.some((r) => selectedIds.has(r.id) && r.employment_type === 'full_time'))}
+            onClick={() => handleBulkStatus('closed')}>
             Set Closed
           </Button>
           <Button size="sm" variant="ghost" disabled={bulkLoading} onClick={() => setSelectedIds(new Set())}>
@@ -1468,7 +1475,9 @@ export const HqRequirementDetailPage: React.FC = () => {
   const submissions = submissionsData?.data || [];
   const reqMeta = parseRequirementMeta(req);
 
-  const statusOptions = ['open', 'on_hold', 'closed', 'filled', 'draft'] as const;
+  const statusOptions: RequirementStatus[] = req.employment_type === 'full_time' && !isAdmin
+    ? ['open', 'on_hold', 'draft', ...(req.status === 'closed' || req.status === 'filled' ? [req.status] : [])]
+    : ['open', 'on_hold', 'closed', 'filled', 'draft'];
 
   return (
     <div className="space-y-6">
@@ -1486,7 +1495,7 @@ export const HqRequirementDetailPage: React.FC = () => {
             <select
               value={req.status}
               onChange={(e) => {
-                const val = e.target.value as typeof statusOptions[number];
+                const val = e.target.value as RequirementStatus;
                 if (val !== req.status) {
                   setStatusTarget(val);
                   setStatusReason('');
@@ -1786,7 +1795,7 @@ export const HqRequirementDetailPage: React.FC = () => {
                 <div className="flex flex-wrap gap-2 pt-2">
                   {(
                     ['draft', 'pending_approval', 'open', 'on_hold', 'closed', 'filled'] as const
-                  ).map((st) => (
+                  ).filter((st) => isAdmin || req.employment_type !== 'full_time' || (st !== 'closed' && st !== 'filled')).map((st) => (
                     <Button
                       key={st}
                       size="sm"

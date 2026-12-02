@@ -456,7 +456,13 @@ export const CandidateFormModal: React.FC<{
         setBulkItems((prev) =>
           prev.map((r) =>
             r.id === item.id
-              ? { ...r, status: 'created', statusMessage: 'Created' }
+              ? {
+                  ...r,
+                  status: 'created',
+                  statusMessage: result.employment_saved === false
+                    ? result.employment_message || 'Created; employment details were skipped because your role does not have access.'
+                    : 'Created',
+                }
               : r
           )
         );
@@ -594,7 +600,9 @@ export const CandidateFormModal: React.FC<{
 
       toast({
         title: 'Candidate profile created',
-        description: values.full_name,
+        description: result.employment_saved === false
+          ? `${values.full_name}. ${result.employment_message || 'Employment details were not saved because your role does not have access.'}`
+          : values.full_name,
         tone: 'success',
       });
       reset();

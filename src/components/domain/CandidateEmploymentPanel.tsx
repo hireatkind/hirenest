@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { mapSupabaseError } from "../../lib/errors";
 import { supabase } from "../../lib/supabase";
 import {
   emptyOnboarding,
@@ -60,7 +59,7 @@ export function CandidateEmploymentPanel({
     } catch (e) {
       toast({
         title: "Could not save employment details",
-        description: mapSupabaseError(e),
+        description: e instanceof Error ? e.message : String(e),
         tone: "error",
       });
     } finally {

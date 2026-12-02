@@ -185,7 +185,6 @@ export interface RequirementVendorShare {
 export interface CandidateEmployment {
   employment_type: string; current_company: string | null;
   current_ctc: number | null; expected_ctc: number | null;
-  expected_ctc_reason?: string | null;
   notice_period: string | null; last_working_day: string | null;
   expected_joining_date: string | null; joining_availability: string | null;
   current_rate: number | null; expected_rate: number | null;
@@ -595,7 +594,7 @@ export interface DuplicateCheckResult {
 }
 
 export type CreateCandidateResult =
-  | { status: 'created'; candidate_id: string }
+  | { status: 'created'; candidate_id: string; employment_saved?: boolean; employment_message?: string }
   | {
       status: 'duplicate';
       match_type: string;
@@ -798,6 +797,18 @@ export interface DatabaseRpcContract {
       p_user_id: string;
     };
     Returns: void;
+  };
+  admin_reassign_candidate_vendor: {
+    Args: {
+      p_candidate_id: string;
+      p_vendor_org_id?: string | null;
+    };
+    Returns: {
+      candidate_id: string;
+      owner_vendor_org_id: string | null;
+      source_vendor_org_id: string | null;
+      original_source: CandidateSource;
+    };
   };
   get_vendor_performance: {
     Args: {

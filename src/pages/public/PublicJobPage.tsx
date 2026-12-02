@@ -22,7 +22,7 @@ import { supabase } from '../../lib/supabase';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { mapSupabaseError } from '../../lib/errors';
 import { formatSlaHours } from '../../lib/format';
-import { Button, Card, Dialog, Input } from '../../components/ui/kit';
+import { Button, Dialog, Input } from '../../components/ui/kit';
 import { PublicNav, PUBLIC_FONT } from './PublicNav';
 
 const EMPLOYMENT_LABEL: Record<string, string> = {
@@ -184,121 +184,75 @@ export const PublicJobPage: React.FC = () => {
   }
 
   const empLabel = EMPLOYMENT_LABEL[job.employment_type || ''] || 'Full-time';
-  const heroChip = 'inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200';
   const overview = [
-    { icon: <MapPin className="h-4 w-4" />, label: 'Location', value: job.location || '-' },
-    { icon: <Building2 className="h-4 w-4" />, label: 'Work mode', value: job.work_mode ? WORK_MODE_LABEL[job.work_mode] : '-' },
+    { icon: <MapPin className="h-4 w-4" />, label: 'Location', value: job.location || 'Not specified' },
+    { icon: <Building2 className="h-4 w-4" />, label: 'Work mode', value: job.work_mode ? WORK_MODE_LABEL[job.work_mode] : 'Not specified' },
     { icon: <Clock className="h-4 w-4" />, label: 'Experience', value: formatExperience(job.min_experience, job.max_experience) },
-    { icon: <Briefcase className="h-4 w-4" />, label: 'Job type', value: empLabel },
+    { icon: <Briefcase className="h-4 w-4" />, label: 'Employment', value: empLabel },
     { icon: <Users className="h-4 w-4" />, label: 'Openings', value: `${job.openings}` },
     { icon: <Calendar className="h-4 w-4" />, label: 'Posted', value: formatPostedDate(job.posted_at) },
     ...(job.submission_sla_hours
-      ? [{ icon: <Clock className="h-4 w-4" />, label: 'Submission SLA', value: formatSlaHours(job.submission_sla_hours) }]
+      ? [{ icon: <Clock className="h-4 w-4" />, label: 'Application window', value: formatSlaHours(job.submission_sla_hours) }]
       : []),
-    { icon: <Briefcase className="h-4 w-4" />, label: 'Notice', value: 'Negotiable' },
-    { icon: <Building2 className="h-4 w-4" />, label: 'Compensation', value: 'On request' },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900" style={{ fontFamily: PUBLIC_FONT }}>
-      <PublicNav />
-
-      {/* Hero */}
-      <header className="bg-gradient-to-b from-[#14213D] to-[#0C1424] text-white">
-        <div className="mx-auto max-w-5xl space-y-5 px-5 pb-10 pt-8 sm:px-8 sm:pb-12">
-          <Link to="/jobs" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-300 hover:text-indigo-200">
-            ← All open roles
+    <div className="min-h-screen bg-[#0B1422] text-slate-100" style={{ fontFamily: PUBLIC_FONT }}>
+      <PublicNav tone="dark" />
+      <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-4 sm:px-6 sm:pt-6 lg:px-8">
+        <header className="rounded-xl border border-[#294563] bg-gradient-to-br from-[#10243B] via-[#142D49] to-[#1A3656] px-5 py-6 shadow-[0_12px_30px_rgba(0,0,0,0.18)] sm:px-8 sm:py-9 lg:px-10 lg:py-10">
+          <Link to="/jobs" className="inline-flex min-h-10 max-w-full items-center text-[13px] font-semibold text-blue-200 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300">
+            <span aria-hidden="true" className="mr-2 text-lg">←</span> All open roles
           </Link>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2.5 py-0.5 font-semibold text-indigo-200">
-              {job.openings} opening{job.openings > 1 ? 's' : ''}
-            </span>
-            <span className="font-mono text-slate-400">Posted {formatPostedDate(job.posted_at)}</span>
-          </div>
-          <RequirementRibbon requirement={job} />
-          <h1 className="!text-white text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl lg:text-[44px]">{job.title}</h1>
-          {job.client_org_name && (
-            <div className="flex items-center gap-2 text-base text-slate-300 sm:text-lg">
-              <Building2 className="h-5 w-5" aria-hidden="true" />
-              {job.client_org_name}
+          <div className="mt-5 grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end lg:gap-8">
+            <div className="min-w-0">
+              <div className="mb-2"><RequirementRibbon requirement={job} /></div>
+              <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+                <span className={`inline-flex items-center gap-2 font-semibold ${isClosedJob ? 'text-slate-300' : 'text-emerald-300'}`}>
+                  <span className={`h-2 w-2 rounded-full ${isClosedJob ? 'bg-slate-400' : 'bg-emerald-600'}`} aria-hidden="true" />
+                  {isClosedJob ? 'Applications closed' : 'Applications open'}
+                </span>
+                {job.client_org_name && <span className="break-words text-slate-300">{job.client_org_name}</span>}
+              </div>
+              <h1 className="max-w-4xl break-words [overflow-wrap:anywhere] text-[clamp(2rem,5vw,3.25rem)] font-semibold leading-[1.08] tracking-[-0.045em] text-white">{job.title}</h1>
+              <div className="mt-5 flex max-w-full flex-wrap gap-x-5 gap-y-3 text-[13px] text-slate-200 sm:text-[14px]">
+                {job.location && <span className="inline-flex min-w-0 max-w-full items-start gap-2 break-words [overflow-wrap:anywhere]"><MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" />{job.location}{job.work_mode ? ` · ${WORK_MODE_LABEL[job.work_mode]}` : ''}</span>}
+                <span className="inline-flex items-center gap-2"><Clock className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" />{formatExperience(job.min_experience, job.max_experience)}</span>
+                <span className="inline-flex items-center gap-2"><Briefcase className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" />{empLabel}</span>
+                <span className="inline-flex items-center gap-2"><Users className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" />{job.openings} {job.openings === 1 ? 'opening' : 'openings'}</span>
+              </div>
             </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {job.location && (
-              <span className={heroChip}>
-                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                {job.location}
-                {job.work_mode ? ` · ${WORK_MODE_LABEL[job.work_mode]}` : ''}
-              </span>
-            )}
-            <span className={heroChip}>
-              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              {formatExperience(job.min_experience, job.max_experience)}
-            </span>
-            <span className={heroChip}>
-              <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
-              {empLabel}
-            </span>
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto lg:justify-end">
+              <button type="button" onClick={handleShare} aria-label="Share this job" className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md border border-slate-500 bg-[#0D1B2C]/60 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300 sm:flex-none">
+                <Share2 className="h-4 w-4" aria-hidden="true" /> Share
+              </button>
+              <a href={whatsAppHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md border border-slate-500 bg-[#0D1B2C]/60 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300 sm:flex-none">
+                <MessageCircle className="h-4 w-4" aria-hidden="true" /> WhatsApp
+              </a>
+            </div>
           </div>
+        </header>
 
-          <div className="flex flex-wrap gap-3 pt-2">
-            <button
-              type="button"
-              disabled={isClosedJob}
-              onClick={() => setApplyOpen(true)}
-              className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-500 px-6 text-sm font-semibold text-white shadow-lg shadow-indigo-600/30 transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-            >
-              Apply Now
-            </button>
-            <button
-              type="button"
-              onClick={handleShare}
-              className="inline-flex h-11 flex-1 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/10 sm:flex-none"
-            >
-              <Share2 className="mr-2 h-4 w-4" aria-hidden="true" />
-              Share
-            </button>
-            <a
-              href={whatsAppHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-11 flex-1 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/10 sm:flex-none"
-            >
-              <MessageCircle className="mr-2 h-4 w-4" aria-hidden="true" />
-              WhatsApp
-            </a>
-          </div>
-          <p className="text-xs text-slate-400">
-            {session
-              ? 'You are signed in - Apply Now will submit your application.'
-              : 'Sign up or sign in to apply - it only takes a minute.'}
-          </p>
-        </div>
-      </header>
-
-      <main className="mx-auto grid max-w-5xl grid-cols-1 gap-8 px-5 py-8 sm:px-8 sm:py-10 lg:grid-cols-3">
-        <div className="space-y-8 lg:col-span-2">
+        <div className="grid min-w-0 grid-cols-1 gap-7 py-7 sm:gap-8 sm:py-9 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-12">
+        <div className="min-w-0 space-y-9">
           {isClosedJob && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
-              <p className="text-sm font-semibold text-amber-900">This position is no longer accepting applications.</p>
-              <Link to="/jobs" className="text-sm font-semibold text-indigo-600 underline">
+            <div className="border-l-[3px] border-amber-400 bg-amber-400/10 px-4 py-3.5" role="status">
+              <p className="text-[14px] font-semibold text-amber-100">This position is no longer accepting applications.</p>
+              <Link to="/jobs" className="mt-1 inline-block text-[13px] font-semibold text-blue-200 underline underline-offset-2">
                 View roles we&apos;re hiring for now
               </Link>
             </div>
           )}
 
-          <section className="space-y-4">
-            <h2 className="font-['Public_Sans'] text-[11px] font-bold uppercase tracking-wider text-slate-500">About the role</h2>
+          <section className="min-w-0 space-y-4">
+            <h2 className="text-[21px] font-semibold tracking-[-0.025em] text-white">About the role</h2>
           {(() => {
             const parsed = parseJobDescription(job.description);
             return (
               <>
                 {parsed.body && (
-                  <Card className="rounded-xl !border-slate-200 p-6 shadow-sm sm:p-8">
-                    <p
-                      className="whitespace-pre-wrap text-base leading-relaxed"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
+                  <div className="max-w-[74ch] break-words text-[14px] leading-6 text-slate-300 sm:text-[15px] sm:leading-7">
+                    <p className="whitespace-pre-wrap">
                       {parsed.body.split(/(https?:\/\/[^\s]+)/g).map((part, i) =>
                         /^https?:\/\//.test(part) ? (
                           <a
@@ -306,7 +260,7 @@ export const PublicJobPage: React.FC = () => {
                             href={part}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="underline break-all"
+                            className="break-all font-medium text-blue-300 underline underline-offset-2"
                           >
                             {part}
                           </a>
@@ -315,56 +269,33 @@ export const PublicJobPage: React.FC = () => {
                         ),
                       )}
                     </p>
-                  </Card>
+                  </div>
                 )}
                 {parsed.docId && (
-                  <Card className="overflow-hidden">
-                    <div
-                      className="flex items-center justify-between px-4 py-2 border-b"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      <span className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
-                        Job description
-                      </span>
-                      <a
-                        href={parsed.docUrl || '#'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm underline"
-                      >
-                        Open in new tab ↗
-                      </a>
+                  <div className="overflow-hidden rounded-lg border border-slate-700 bg-[#111E2E]">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 px-4 py-3">
+                      <span className="text-[13px] font-semibold text-slate-100">Job description</span>
+                      <a href={parsed.docUrl || '#'} target="_blank" rel="noopener noreferrer" className="text-[13px] font-semibold text-blue-300 underline underline-offset-2">Open document ↗</a>
                     </div>
                     <iframe
                       src={`https://docs.google.com/document/d/${parsed.docId}/preview`}
-                      className="w-full border-0"
-                      style={{ height: '600px' }}
+                      className="h-[520px] w-full border-0 sm:h-[680px]"
                       title="Job description"
                     />
-                  </Card>
+                  </div>
                 )}
                 {parsed.notes && (
-                  <Card className="rounded-xl !border-slate-200 p-6 shadow-sm sm:p-8">
-                    <h3
-                      className="text-xs font-semibold uppercase tracking-wider mb-2"
-                      style={{ color: 'var(--text-tertiary)' }}
-                    >
-                      Additional information
-                    </h3>
-                    <p
-                      className="whitespace-pre-wrap text-base leading-relaxed"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {parsed.notes}
-                    </p>
-                  </Card>
+                  <div className="max-w-[74ch] border-t border-slate-700 pt-5">
+                    <h3 className="text-[16px] font-semibold text-white">Additional information</h3>
+                    <p className="mt-2 whitespace-pre-wrap text-[14px] leading-7 text-slate-300">{parsed.notes}</p>
+                  </div>
                 )}
                 {!parsed.body && !parsed.docId && !parsed.notes && (
-                  <Card className="rounded-xl !border-slate-200 p-6 shadow-sm sm:p-8">
-                    <p className="text-base" style={{ color: 'var(--text-tertiary)' }}>
+                  <div className="border-y border-slate-700 py-5">
+                    <p className="text-[14px] leading-6 text-slate-300">
                       Details for this role are available on request.
                     </p>
-                  </Card>
+                  </div>
                 )}
               </>
             );
@@ -372,11 +303,11 @@ export const PublicJobPage: React.FC = () => {
           </section>
 
           {job.skills.length > 0 && (
-            <section className="space-y-4">
-              <h2 className="font-['Public_Sans'] text-[11px] font-bold uppercase tracking-wider text-slate-500">Required skills</h2>
+            <section className="space-y-4 border-t border-slate-700 pt-7">
+              <h2 className="text-[21px] font-semibold tracking-[-0.025em] text-white">Skills for this role</h2>
               <div className="flex flex-wrap gap-2">
                 {job.skills.map((s) => (
-                  <span key={s} className="rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-700">
+                  <span key={s} className="inline-flex min-h-9 max-w-full items-center rounded-md border border-slate-600 bg-[#111E2E] px-3 text-[13px] font-medium text-slate-200">
                     {s}
                   </span>
                 ))}
@@ -385,37 +316,45 @@ export const PublicJobPage: React.FC = () => {
           )}
         </div>
 
-        <aside className="space-y-5 lg:sticky lg:top-6 lg:self-start">
-          <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
-            <h2 className="border-b border-slate-100 px-5 py-4 font-['Public_Sans'] text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Overview
-            </h2>
-            <dl className="divide-y divide-slate-100">
+        <aside className="space-y-5 lg:sticky lg:top-20 lg:self-start">
+          <section className="overflow-hidden rounded-lg border border-slate-700 bg-[#111E2E]">
+            <div className="border-b border-slate-700 px-5 py-4">
+              <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">Role details</h2>
+              <p className="mt-1 text-[12px] text-slate-400">Key information at a glance</p>
+            </div>
+            <dl className="divide-y divide-slate-700 px-5">
               {overview.map((o) => (
-                <div key={o.label} className="flex items-center justify-between gap-3 px-5 py-3">
-                  <dt className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                <div key={o.label} className="flex items-start justify-between gap-3 py-3">
+                  <dt className="flex items-center gap-2 text-[12px] font-medium text-slate-400">
                     <span className="text-slate-400" aria-hidden="true">{o.icon}</span>
                     {o.label}
                   </dt>
-                  <dd className="text-right text-sm font-semibold text-slate-900">{o.value}</dd>
+                  <dd className="max-w-[58%] break-words text-right text-[13px] font-semibold text-slate-100">{o.value}</dd>
                 </div>
               ))}
             </dl>
-          </div>
+          </section>
 
-          <div className="rounded-xl border border-indigo-200 bg-gradient-to-b from-indigo-50/60 to-white p-5 shadow-sm">
-            <div className="text-sm font-bold text-slate-900">Interested in this role?</div>
-            <p className="mt-1 text-xs text-slate-600">Create a free candidate account to apply in minutes.</p>
+          <section className="rounded-lg border border-[#294563] bg-[#142D49] p-5">
+            <h2 className="text-[16px] font-semibold text-white">Ready to apply?</h2>
+            <p className="mt-1.5 text-[13px] leading-5 text-slate-300">
+              {session ? 'Your application will use your HireNest candidate profile.' : 'Sign in or create a candidate profile to apply.'}
+            </p>
             <button
               type="button"
               disabled={isClosedJob}
               onClick={() => setApplyOpen(true)}
-              className="mt-4 inline-flex h-10 w-full items-center justify-center rounded-lg bg-indigo-600 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-md bg-[#1D4ED8] px-4 text-[14px] font-semibold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400"
             >
-              Apply Now
+              {isClosedJob ? 'Applications closed' : 'Apply for this role'}
             </button>
-          </div>
+            <div className="mt-3 flex gap-2 border-t border-[#C9D7E8] pt-3">
+              <button type="button" onClick={handleShare} className="min-h-10 flex-1 rounded-md border border-slate-500 bg-[#0D1B2C]/60 px-3 text-[12px] font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300">Share role</button>
+              <a href={whatsAppHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 flex-1 items-center justify-center rounded-md border border-slate-500 bg-[#0D1B2C]/60 px-3 text-[12px] font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300">WhatsApp</a>
+            </div>
+          </section>
         </aside>
+        </div>
       </main>
 
       <ApplyModal

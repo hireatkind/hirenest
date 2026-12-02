@@ -181,13 +181,10 @@ export async function reassignCandidateVendor(
   candidateId: string,
   vendorOrgId: string | null
 ): Promise<void> {
-  const { error } = await supabase
-    .from('candidates')
-    .update({
-      owner_vendor_org_id: vendorOrgId,
-      source_vendor_org_id: vendorOrgId, // keep both in sync when admin maps
-    })
-    .eq('id', candidateId);
+  const { error } = await supabase.rpc('admin_reassign_candidate_vendor', {
+    p_candidate_id: candidateId,
+    p_vendor_org_id: vendorOrgId,
+  });
   if (error) throw error;
 }
 
@@ -339,26 +336,19 @@ export async function reviewCandidateEvidenceDocument(params: {
   if (error) throw error;
 }
 
-export async function fetchLatestCandidateResume(candidateId: string) {
-  const { data, error } = await supabase
-    .from('candidate_evidence_documents')
-    .select('storage_path,file_name,review_status')
-    .eq('candidate_id', candidateId)
-    .eq('document_kind', 'resume')
-    .in('review_status', ['pending', 'accepted'])
-    .order('version_number', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
-}
-
-export async function getResumeSignedUrl(resumePath: string, download?: string): Promise<string> {
+export async function getResumeSignedUrl(resumePath: string): Promise<string> {
   const { data, error } = await supabase.storage
     .from('resumes')
-    .createSignedUrl(resumePath, 300, { download }); // 5 minutes per Section 5.2 & 10
+    .createSignedUrl(resumePath, 300); // 5 minutes per Section 5.2 & 10
   if (error) throw error;
   return data.signedUrl;
+}
+
+export async function downloadResumeFile(resumePath: string): Promise<Blob> {
+  const { data, error } = await supabase.storage.from('resumes').download(resumePath);
+  if (error) throw error;
+  if (!data || data.size === 0) throw new Error('The resume file is empty or unavailable.');
+  return data;
 }
 
 // Two-way deterministic matching queries (candidate_matches) enriched with JD + Resume skill fine-tuning

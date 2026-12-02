@@ -9,8 +9,6 @@ create role service_role nologin bypassrls;
 create role supabase_auth_admin nologin;
 create schema auth;
 create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', raw_app_meta_data jsonb default '{}', email_confirmed_at timestamptz, updated_at timestamptz);
--- Migration 36 expects the founder account to exist before it grants the exemption.
-insert into auth.users(id, email) values (gen_random_uuid(), 'praveen@hirenestworkforce.com');
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema auth to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
@@ -540,34 +538,7 @@ for (const type of ['C2C','C2H']) {
 }
 const beforeInvalid=(await q("select count(*)::int as n from public.candidates"))[0].n;
 await denied(()=>uploadEmployment('FTE','immediate',{current_ctc:-1}),'invalid employment rejects the whole candidate creation');
-await denied(()=>uploadEmployment('FTE','immediate',{current_ctc:11,expected_ctc:25,expected_ctc_reason:' \t '}),'above-range CTC without a reason rejects candidate creation');
 check((await q("select count(*)::int as n from public.candidates"))[0].n===beforeInvalid,'failed employment save leaves no partial candidate');
-const aboveRange=await uploadEmployment('FTE','30_plus',{current_ctc:11,expected_ctc:25,expected_ctc_reason:'Candidate has a competing offer.',last_working_day:'2099-01-01'});
-const compensation=(await q("select expected_ctc,expected_ctc_reason,last_working_day::text from public.candidate_employment where candidate_id=$1",[aboveRange.candidate_id]))[0];
-check(compensation.expected_ctc==='25.00' && compensation.expected_ctc_reason==='Candidate has a competing offer.' && compensation.last_working_day==='2099-01-01','vendor upload keeps above-range expectation and reason with a last working day outside serving notice');
-await db.exec(readFileSync(new URL("38_candidate_profile_commercial_details.sql", root), "utf8"));
-const [afterMigrationRetry]=await q("select expected_ctc_reason from public.candidate_employment where candidate_id=$1",[aboveRange.candidate_id]);
-check(afterMigrationRetry.expected_ctc_reason===compensation.expected_ctc_reason,'rerunning the migration preserves saved CTC reasons');
-const atLimit=await uploadEmployment('FTE','immediate',{current_ctc:11,expected_ctc:15.95});
-check(atLimit.status==='created','45% increase can be saved without a reason');
-await denied(()=>as(vendor,()=>q("update public.candidate_employment set expected_ctc=16 where candidate_id=$1",[atLimit.candidate_id])),'direct vendor edits also require a reason above 45%');
-const pendingResumePath=`${atLimit.candidate_id}/vendor-resume.pdf`;
-await as(vendor, async () => {
- await q("insert into storage.objects(bucket_id,name) values('resumes',$1)",[pendingResumePath]);
- await q("select public.register_candidate_evidence_document($1,null,null,'resume',$2,'vendor-resume.pdf','application/pdf',1024,$3,'vendor_portal',true)",
-  [atLimit.candidate_id,pendingResumePath,'a'.repeat(64)]);
-});
-await as(admin,async()=>{
- const [profile]=await q("select resume_path from public.candidates where id=$1",[atLimit.candidate_id]);
- const [resume]=await q("select storage_path,review_status from public.candidate_evidence_documents where candidate_id=$1 and document_kind='resume' and review_status in ('pending','accepted') order by version_number desc limit 1",[atLimit.candidate_id]);
- const [file]=await q("select name from storage.objects where bucket_id='resumes' and name=$1",[pendingResumePath]);
- check(profile.resume_path===null && resume?.review_status==='pending' && resume.storage_path===file?.name,'HQ can read a pending vendor upload and its private file before approval');
-});
-await as(client,async()=>{
- const documents=await q("select id from public.candidate_evidence_documents where candidate_id=$1",[atLimit.candidate_id]);
- const files=await q("select name from storage.objects where bucket_id='resumes' and name=$1",[pendingResumePath]);
- check(!documents.length && !files.length,'clients cannot see pending resume evidence or its private file');
-});
 async function assessment(candidateId, requirement=reqId) {
  return as(vendor,async()=> (await q("select public.candidate_availability_for_requirement($1,$2) as result",[requirement,[candidateId]]))[0].result[candidateId]);
 }
@@ -605,9 +576,9 @@ await denied(()=>as(candidate,()=>q("select public.create_candidate_with_employm
  // A verified link must transfer the signup draft into the existing candidate.
  const existing=(await as(vendor,()=>q("select public.create_candidate_with_employment($1,$2) as result",[
   {p_full_name:'Existing Link Candidate',p_email:'LinkExisting@test.invalid',p_phone:'9000000001',p_current_title:'Old title'},
-  {employment_type:'FTE',currency:'INR',current_ctc:100000,expected_ctc:140000,notice_period:'immediate'}
+  {employment_type:'FTE',currency:'INR',current_ctc:100000,expected_ctc:200000,notice_period:'immediate'}
  ])))[0].result.candidate_id;
- const linkUser=await signup('LinkExisting','candidate',{...details,phone:'9000000002',designation:'New Engineer',location:'Mumbai',current_ctc:'300000',expected_ctc:'420000'});
+ const linkUser=await signup('LinkExisting','candidate',{...details,phone:'9000000002',designation:'New Engineer',location:'Mumbai',current_ctc:'300000'});
  check((await q('select count(*)::int as n from public.candidates where user_id=$1',[linkUser]))[0].n===0,'matching registration does not create another candidate');
  await denied(()=>as(vendor,()=>q('select public.admin_link_candidate_account($1,$2)',[existing,linkUser])),'vendor cannot link candidate accounts');
  await as(admin,()=>q('select public.admin_link_candidate_account($1,$2)',[existing,linkUser]));
@@ -622,7 +593,7 @@ await denied(()=>as(candidate,()=>q("select public.create_candidate_with_employm
  const before=(await as(linkUser,()=>q('select public.my_onboarding_details() as result')))[0].result;
  check(before.needs_completion && before.kind==='candidate','legacy candidate with missing data gets completion prompt');
  const candidateCount=(await q('select count(*)::int as n from public.candidates'))[0].n;
- await as(linkUser,()=>q('select public.complete_my_onboarding($1)',[{...details,full_name:'Completed Candidate',phone:'9000000003',designation:'Lead Engineer',location:'Pune',current_ctc:'400000',expected_ctc:'560000'}]));
+ await as(linkUser,()=>q('select public.complete_my_onboarding($1)',[{...details,full_name:'Completed Candidate',phone:'9000000003',designation:'Lead Engineer',location:'Pune',current_ctc:'400000'}]));
  const after=(await as(linkUser,()=>q('select public.my_onboarding_details() as result')))[0].result;
  check(!after.needs_completion && after.details.phone==='9000000003' && after.details.location==='Pune','candidate completion updates canonical fields and clears prompt');
  check((await q('select count(*)::int as n from public.candidates'))[0].n===candidateCount,'candidate completion never creates duplicate candidates');

@@ -11,7 +11,7 @@ import {
 } from '../../lib/requirementCategory';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Briefcase, Wallet, CheckCircle2, ChevronDown } from 'lucide-react';
+import { MapPin, Briefcase, Wallet, CheckCircle2, ChevronDown, ArrowRight, Compass, FileText, UserRound } from 'lucide-react';
 import {
   PageHeader,
   Button,
@@ -218,6 +218,7 @@ export const CandidateJobsForMePage: React.FC = () => {
   // Profile completeness: real signal from fields actually captured on the candidate record.
   const completenessFields: Array<[string, boolean]> = [
     ['Experience', Boolean(myCandidate?.total_experience_years)],
+    ['Relevant experience', myCandidate?.parsed_data?.relevant_experience_years != null],
     ['Current title', Boolean(myCandidate?.current_title)],
     ['Location', Boolean(myCandidate?.location)],
     ['Skills', candidateSkills.length > 0],
@@ -228,18 +229,53 @@ export const CandidateJobsForMePage: React.FC = () => {
     (completenessFields.filter(([, ok]) => ok).length / completenessFields.length) * 100
   );
   const topMatch = sortedMatches[0];
+  const firstName = (myCandidate.full_name || profile?.full_name || 'there').trim().split(/\s+/)[0];
 
   return (
     <div>
-      <PageHeader
-        title="Jobs for me"
-        description="Open public jobs ranked by skill and experience alignment with your profile."
-      />
+      <section className="mb-7 overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-col gap-5 border-b border-slate-200 px-5 py-6 sm:flex-row sm:items-end sm:justify-between sm:px-7 sm:py-8">
+            <div>
+              <p className="mb-2 text-[13px] font-semibold text-[#31577F]">Candidate workspace</p>
+              <h1 className="text-[27px] font-semibold leading-tight tracking-[-0.04em] text-[#142943] sm:text-[34px]">Good to see you, {firstName}.</h1>
+              <p className="mt-2 max-w-xl text-[14px] leading-6 text-slate-600">
+                Your profile, matched opportunities and applications are all in one place.
+              </p>
+            </div>
+            <Link to="/candidate/browse" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md bg-[#1D4ED8] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+              Browse all jobs <ArrowRight className="h-4 w-4" />
+            </Link>
+        </div>
+        <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <Link to="/candidate/profile" className="group flex min-h-[82px] items-center gap-3 px-5 py-4 transition-colors hover:bg-slate-50 sm:px-6">
+            <span className="rounded-lg border border-blue-100 bg-blue-50 p-2 text-blue-800"><UserRound className="h-4 w-4" /></span>
+            <span><span className="block text-[20px] font-semibold tabular-nums text-[#172D49]">{completenessPct}%</span><span className="text-[12px] text-slate-600">Profile complete</span></span>
+            <ArrowRight className="ml-auto h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1" />
+          </Link>
+          <div className="flex min-h-[82px] items-center gap-3 px-5 py-4 sm:px-6">
+            <span className="rounded-lg border border-blue-100 bg-blue-50 p-2 text-blue-800"><Compass className="h-4 w-4" /></span>
+            <span><span className="block text-[20px] font-semibold tabular-nums text-[#172D49]">{matchesData?.count ?? 0}</span><span className="text-[12px] text-slate-600">Matched jobs</span></span>
+          </div>
+          <Link to="/candidate/applications" className="group flex min-h-[82px] items-center gap-3 px-5 py-4 transition-colors hover:bg-slate-50 sm:px-6">
+            <span className="rounded-lg border border-blue-100 bg-blue-50 p-2 text-blue-800"><FileText className="h-4 w-4" /></span>
+            <span><span className="block text-[20px] font-semibold tabular-nums text-[#172D49]">{myApplications?.data.length ?? 0}</span><span className="text-[12px] text-slate-600">Applications</span></span>
+            <ArrowRight className="ml-auto h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1" />
+          </Link>
+        </div>
+      </section>
+
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 className="text-[18px] font-semibold tracking-tight text-[var(--text-primary)]">Jobs for me</h2>
+          <p className="mt-1 text-[12px] text-[var(--text-secondary)]">Ranked by how well each job aligns with your profile.</p>
+        </div>
+        <Link to="/candidate/applications" className="text-[12px] font-medium text-[var(--primary-bg)] hover:underline">View my applications →</Link>
+      </div>
 
       {/* Feed Scope Banner: IT/Non-IT & Contract Scope */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px]">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-[13px]">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-[var(--text-primary)]">Feed scope:</span>
+          <span className="font-semibold text-[#223B59]">Showing:</span>
           <Badge tone={candCategory === 'it' ? 'rich_blue' : 'neutral'}>
             {REQUIREMENT_CATEGORY_LABEL[candCategory]} Track
           </Badge>
@@ -254,7 +290,7 @@ export const CandidateJobsForMePage: React.FC = () => {
         </div>
         <Link
           to="/candidate/profile"
-          className="text-[#1D5FD1] hover:underline font-medium text-[11px]"
+          className="min-h-10 inline-flex items-center text-blue-800 hover:underline font-semibold text-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
         >
           Manage contract &amp; track preferences →
         </Link>
@@ -263,10 +299,13 @@ export const CandidateJobsForMePage: React.FC = () => {
       {loadingMatches ? (
         <TableSkeleton rows={5} cols={4} />
       ) : !matchesData?.data?.length ? (
-        <EmptyState
-          title="No matched jobs yet"
-          description="Update your skills on My profile or browse all open jobs."
-        />
+        <div className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
+          <EmptyState title="No matched jobs yet" description="Add your latest skills and experience to improve your matches, or explore every open job." />
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Link to="/candidate/profile" className="inline-flex min-h-9 items-center rounded-[7px] border border-[var(--border-strong)] px-3 text-[12px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]">Update profile</Link>
+            <Link to="/candidate/browse" className="inline-flex min-h-9 items-center rounded-[7px] bg-[var(--primary-bg)] px-3 text-[12px] font-semibold text-[var(--primary-text)] hover:bg-[var(--primary-hover)]">Browse all jobs</Link>
+          </div>
+        </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8">
@@ -280,14 +319,14 @@ export const CandidateJobsForMePage: React.FC = () => {
                   ['budget', 'Highest compensation'],
                 ] as const
               ).map(([key, label]) => (
-                <button
+              <button
                   key={key}
                   type="button"
                   onClick={() => setFilterMode(key)}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-medium border transition-colors ${
+                  className={`min-h-10 px-3.5 rounded-md text-[12px] font-semibold border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                     filterMode === key
-                      ? 'bg-[var(--primary-bg)] text-white border-transparent'
-                      : 'border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                      ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   {label}
@@ -314,69 +353,61 @@ export const CandidateJobsForMePage: React.FC = () => {
               return (
                 <article
                   key={m.id}
-                  className={`rounded-[14px] border bg-[var(--surface)] p-5 sm:p-6 transition-colors ${
-                    isTopRank ? 'border-[var(--primary-bg)]/40' : 'border-[var(--border)]'
+                  className={`rounded-lg border bg-white p-5 sm:p-6 transition-colors ${
+                    isTopRank ? 'border-[#8CAED8] shadow-[0_1px_3px_rgba(15,35,60,0.06)]' : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 mb-3.5">
-                    <span className="font-mono tabular-nums text-[11px] text-[var(--text-tertiary)]">
-                      #{idx + 1}
-                    </span>
-                    {isTopRank && <Badge tone="emerald">Top match</Badge>}
+                  <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+                    {isTopRank && <span className="inline-flex min-h-7 items-center rounded-md bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800">Best profile match</span>}
                     {job?.created_at && (
-                      <span className="text-[11px] text-[var(--text-tertiary)]">
+                      <span className="text-[12px] text-slate-500">
                         Posted {formatRelativeTime(job.created_at)}
                       </span>
                     )}
-                    {job?.id && (
-                      <span className="font-mono text-[11px] text-[var(--text-tertiary)]">
-                        #{job.id.slice(0, 8).toUpperCase()}
-                      </span>
-                    )}
                     {isApplied && application && (
-                      <Badge tone="success">
+                      <span className="inline-flex min-h-7 items-center rounded-md border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-semibold text-blue-900">
                         {CANDIDATE_STAGE_LABELS[application.stage]} · {formatRelativeTime(application.created_at)}
-                      </Badge>
+                      </span>
                     )}
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-3 mb-1.5">
+                      <div className="mb-2 flex items-center gap-3">
                         <Avatar name={displayClientName(job?.organizations, 'candidate', job?.client_org_id)} />
-                        <span className="text-[12px] font-medium text-[var(--text-secondary)] truncate">
+                        <span className="truncate text-[13px] font-medium text-slate-600">
                           {displayClientName(job?.organizations, 'candidate', job?.client_org_id)}
                         </span>
                       </div>
                       {job && <RequirementRibbon requirement={job} />}
-                      <h3 className="text-[16px] font-semibold text-[var(--text-primary)] leading-tight">
+                      <h3 className="text-[19px] font-semibold leading-snug tracking-[-0.025em] text-[#172D49]">
                         {job?.title || 'Open job'}
                       </h3>
-                      <div className="flex flex-wrap items-center gap-2 mt-2.5">
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-[var(--bg-subtle)] border border-[var(--border)] text-[11px] text-[var(--text-secondary)]">
-                          <MapPin className="h-3 w-3 text-[var(--text-tertiary)]" />
+                      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-600">
+                          <MapPin className="h-3.5 w-3.5 text-slate-500" />
                           {job?.location || '-'} · <span className="capitalize">{job?.work_mode || '-'}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-[var(--bg-subtle)] border border-[var(--border)] text-[11px] font-mono text-[var(--text-secondary)]">
-                          <Briefcase className="h-3 w-3 text-[var(--text-tertiary)]" />
+                        <span className="inline-flex items-center gap-1.5 text-[12px] text-slate-600">
+                          <Briefcase className="h-3.5 w-3.5 text-slate-500" />
                           {formatExperienceRange(job?.min_experience ?? 0, job?.max_experience)}
                         </span>
                         {budgetInfo?.formatted && budgetInfo.formatted !== '-' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-[var(--status-success-bg)] border border-[var(--status-success-dot)]/20 text-[11px] font-medium text-[var(--status-success)]">
-                            <Wallet className="h-3 w-3" />
+                          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-emerald-800">
+                            <Wallet className="h-3.5 w-3.5" />
                             {budgetInfo.formatted}
                           </span>
                         )}
                       </div>
                       {keySkills.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 mt-3">
-                          <span className="text-[11px] font-medium text-[var(--text-tertiary)] mr-0.5">
+                          <span className="mr-0.5 text-[12px] font-semibold text-slate-600">
                             {m.matched_skills?.length ? 'Matched skills:' : 'Skills:'}
                           </span>
                           {keySkills.slice(0, 6).map((skill) => (
                             <span
                               key={skill}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono rounded-[6px] bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border)]"
+                              className="inline-flex min-h-7 items-center gap-1 px-2.5 text-[11px] font-medium rounded-md bg-slate-50 text-slate-700 border border-slate-200"
                             >
                               {m.matched_skills?.length ? (
                                 <CheckCircle2 className="h-3 w-3 text-[var(--status-success-dot)]" />
@@ -388,15 +419,15 @@ export const CandidateJobsForMePage: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="flex flex-row sm:flex-col items-center gap-2 shrink-0 self-start">
+                    <div className="flex shrink-0 flex-row items-center gap-2 self-start rounded-lg bg-[#F3F6FA] px-3 py-2 sm:flex-col sm:gap-1.5">
                       <MatchScoreRing score={score} />
-                      <span className="text-[11px] font-medium text-[var(--text-secondary)] text-center whitespace-nowrap">
+                      <span className="whitespace-nowrap text-center text-[11px] font-semibold text-slate-600">
                         {fitLabel}
                       </span>
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3.5 border-t border-[var(--border)] flex items-center justify-between gap-3">
+                  <div className="mt-5 flex items-center justify-between gap-3 border-t border-slate-200 pt-4">
                     <button
                       type="button"
                       onClick={() =>
@@ -407,7 +438,7 @@ export const CandidateJobsForMePage: React.FC = () => {
                           return next;
                         })
                       }
-                      className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      className="inline-flex min-h-10 items-center gap-1 text-[12px] font-semibold text-blue-800 hover:text-blue-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
                     >
                       <ChevronDown className={`h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                       {isExpanded ? 'Hide match breakdown' : 'See match breakdown'}
@@ -450,93 +481,96 @@ export const CandidateJobsForMePage: React.FC = () => {
           />
         </div>
 
-        <aside className="lg:col-span-4 space-y-4">
-          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--sidebar-bg)] text-[var(--sidebar-text)] p-4 space-y-4">
+        <aside className="space-y-4 lg:col-span-4">
+          <div className="space-y-4 rounded-lg border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] uppercase tracking-wide text-[var(--sidebar-muted)]">
+              <span className="text-[13px] font-semibold text-[#223B59]">
                 Candidate profile
               </span>
-              <span className="font-mono text-[11px] text-[var(--sidebar-muted)]">
-                #{myCandidate?.id ? myCandidate.id.slice(0, 8).toUpperCase() : 'PROFILE'}
+              <span className="text-[11px] text-slate-500">
+                {completenessPct}% complete
               </span>
             </div>
             <div className="flex items-center gap-3">
               <Avatar name={myCandidate?.full_name || 'Candidate'} />
               <div className="min-w-0">
-                <p className="text-[14px] font-medium truncate">{myCandidate?.full_name || 'Candidate'}</p>
-                <p className="text-[12px] text-[var(--sidebar-muted)] truncate">
+                <p className="truncate text-[14px] font-semibold text-[#172D49]">{myCandidate?.full_name || 'Candidate'}</p>
+                <p className="truncate text-[12px] text-slate-600">
                   {myCandidate?.current_title || 'Title not set'}
                 </p>
               </div>
             </div>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[12px]">
-                <span className="text-[var(--sidebar-muted)]">Profile completeness</span>
-                <span className="font-mono tabular-nums">{completenessPct}%</span>
+                <span className="text-slate-600">Profile completeness</span>
+                <span className="font-semibold tabular-nums text-slate-800">{completenessPct}%</span>
               </div>
-              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                 <div
-                  className="h-full brand-gradient-bg"
+                  className="h-full rounded-full bg-[#1D4ED8] transition-[width] duration-300"
                   style={{ width: `${completenessPct}%` }}
                 />
               </div>
               {completenessPct < 100 && (
-                <p className="text-[11px] text-[var(--sidebar-muted)]">
+                <p className="text-[11px] leading-5 text-slate-500">
                   Missing: {completenessFields.filter(([, ok]) => !ok).map(([f]) => f).join(', ')}
                 </p>
               )}
+              <Link to="/candidate/profile" className="inline-flex min-h-10 items-center text-[12px] font-semibold text-blue-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+                Update profile <ArrowRight className="ml-1 h-3.5 w-3.5" />
+              </Link>
             </div>
             {topMatch && (
-              <div className="pt-2 border-t border-white/10 space-y-1">
-                <p className="text-[11px] text-[var(--sidebar-muted)]">Best current match</p>
+              <div className="space-y-1 border-t border-slate-200 pt-3">
+                <p className="text-[12px] font-medium text-slate-500">Best current match</p>
                 <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-medium truncate pr-2">
+                  <span className="truncate pr-2 text-[13px] font-semibold text-[#172D49]">
                     {topMatch.requirements?.title || 'Open job'}
                   </span>
-                  <span className="font-mono tabular-nums text-[13px] shrink-0">
+                  <span className="shrink-0 text-[13px] font-bold tabular-nums text-blue-800">
                     {Math.round(Number(topMatch.final_score || 0))}%
                   </span>
                 </div>
               </div>
             )}
-            <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-[var(--sidebar-muted)]">
+            <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-[11px] text-slate-500">
               <span>{sortedMatches.length} ranked job{sortedMatches.length === 1 ? '' : 's'}</span>
               <span>Profile updated {formatRelativeTime(myCandidate?.updated_at)}</span>
             </div>
           </div>
 
-          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--sidebar-bg)] text-[var(--sidebar-text)] p-4 space-y-3">
-            <p className="text-[13px] font-medium text-white">How your match score works</p>
-            <p className="text-[12px] text-[var(--sidebar-muted)] leading-relaxed">
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-5">
+            <p className="text-[14px] font-semibold text-[#172D49]">How matching works</p>
+            <p className="text-[13px] leading-6 text-slate-600">
               Every score is computed the same way for every job: skill overlap (40%), experience fit (25%),
               domain relevance (20%) and seniority alignment (15%). Open any job below to see the exact breakdown.
             </p>
-            <div className="pt-2.5 border-t border-white/10 space-y-2 text-[12px] text-[var(--sidebar-text)]">
+            <div className="space-y-2 border-t border-slate-200 pt-3 text-[12px] text-slate-700">
               <div className="flex items-start gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#8AB3F6] shrink-0 mt-0.5" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
                 <span>No gender or identity fields are stored or used in scoring.</span>
               </div>
               <div className="flex items-start gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-[#8AB3F6] shrink-0 mt-0.5" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
                 <span>Your data stays scoped to HireNest HQ under DPDP Notice HN-DPDP-NOTICE-2026-V2.</span>
               </div>
             </div>
           </div>
 
           {candidateSkills.length > 0 && (
-            <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2">
-              <p className="text-[13px] font-medium text-[var(--text-primary)]">Your tracked skills</p>
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-5">
+              <p className="text-[14px] font-semibold text-[#172D49]">Your tracked skills</p>
               <div className="flex flex-wrap gap-1.5">
                 {candidateSkills.slice(0, 12).map((skill) => (
                   <span
                     key={skill}
-                    className="px-2 py-0.5 text-[11px] font-mono rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border)]"
+                    className="inline-flex min-h-7 items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700"
                   >
                     {skill}
                   </span>
                 ))}
               </div>
-              <Link to="/candidate/profile" className="text-[12px] text-[var(--primary-bg)] hover:underline inline-block">
+              <Link to="/candidate/profile" className="inline-flex min-h-10 items-center text-[12px] font-semibold text-blue-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
                 Update skills on My profile
               </Link>
             </div>
@@ -637,7 +671,7 @@ export const CandidateBrowseJobsPage: React.FC = () => {
         return false;
       }
       // 2. IT vs Non-IT: only show jobs in candidate's domain track
-      if (classifyRequirement(job) !== effectiveCategory) {
+      if (effectiveCategory !== 'all' && classifyRequirement(job) !== effectiveCategory) {
         return false;
       }
       return true;
@@ -678,63 +712,77 @@ export const CandidateBrowseJobsPage: React.FC = () => {
 
   return (
     <div>
-      <PageHeader
-        title="Browse all open jobs"
-        description="Explore all public open positions across HireNest partner companies."
-      />
+      <section className="mb-7 border-b border-slate-200 pb-6">
+        <p className="mb-2 text-[13px] font-semibold text-[#31577F]">Explore opportunities</p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.04em] text-[#142943] sm:text-[36px]">Browse all jobs</h1>
+            <p className="mt-2 max-w-2xl text-[14px] leading-6 text-slate-600">Search open roles, adjust your preferences and apply from your candidate profile.</p>
+          </div>
+          <span className="text-[13px] font-medium text-slate-600">{filteredJobs.length} matching {filteredJobs.length === 1 ? 'role' : 'roles'}</span>
+        </div>
+      </section>
 
-      <div className="mb-4 flex items-center gap-3 max-w-md">
-        <Input
-          placeholder="Search job title..."
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-        />
-        {search && (
-          <Button size="sm" variant="ghost" onClick={() => setSearch('')}>
-            Clear
-          </Button>
-        )}
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="flex w-full max-w-xl items-end gap-3">
+          <div className="min-w-0 flex-1">
+            <Input
+              aria-label="Search jobs by title, company or location"
+              placeholder="Job title, company or location"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+            />
+          </div>
+          {search && (
+            <Button size="sm" variant="ghost" onClick={() => setSearch('')}>
+              Clear
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Scope and Track Filter Bar */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-[12px]">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-4 text-[13px]">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
           {/* Track Filter */}
-          <div className="flex items-center gap-1.5">
-            <span className="font-medium text-[var(--text-secondary)]">Track:</span>
-            <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-slate-700">Field</span>
+            <div className="inline-flex flex-wrap rounded-md border border-slate-300 bg-white p-0.5">
               <button
                 type="button"
                 onClick={() => setCategoryFilter('it')}
-                className={`px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                aria-pressed={effectiveCategory === 'it'}
+                  className={`min-h-9 px-3 rounded-[4px] text-[12px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                   effectiveCategory === 'it'
-                    ? 'bg-[#1D5FD1] text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                💻 IT ({data?.data?.filter((j) => classifyRequirement(j) === 'it').length || 0})
+                IT
               </button>
               <button
                 type="button"
                 onClick={() => setCategoryFilter('non_it')}
-                className={`px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                aria-pressed={effectiveCategory === 'non_it'}
+                  className={`min-h-9 px-3 rounded-[4px] text-[12px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                   effectiveCategory === 'non_it'
-                    ? 'bg-[#1D5FD1] text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                🏢 Non-IT ({data?.data?.filter((j) => classifyRequirement(j) === 'non_it').length || 0})
+                Non-IT
               </button>
               <button
                 type="button"
                 onClick={() => setCategoryFilter('all')}
-                className={`px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                aria-pressed={effectiveCategory === 'all'}
+                  className={`min-h-9 px-3 rounded-[4px] text-[12px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                   categoryFilter === 'all'
-                    ? 'bg-[#1D5FD1] text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 All
@@ -743,30 +791,32 @@ export const CandidateBrowseJobsPage: React.FC = () => {
           </div>
 
           {/* Contract / Employment Filter */}
-          <div className="flex items-center gap-1.5">
-            <span className="font-medium text-[var(--text-secondary)]">Type:</span>
-            <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-slate-700">Job type</span>
+            <div className="inline-flex flex-wrap rounded-md border border-slate-300 bg-white p-0.5">
               <button
                 type="button"
                 onClick={() => setContractFilter('fte_only')}
-                className={`px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                aria-pressed={effectiveContract === 'fte_only'}
+                  className={`min-h-9 px-3 rounded-[4px] text-[12px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                   effectiveContract === 'fte_only'
-                    ? 'bg-[#1D5FD1] text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                Full-Time (FTE) Only
+                Full-time only
               </button>
               <button
                 type="button"
                 onClick={() => setContractFilter('all')}
-                className={`px-2.5 py-1 rounded-[4px] font-medium transition-colors cursor-pointer ${
+                aria-pressed={effectiveContract === 'all'}
+                  className={`min-h-9 px-3 rounded-[4px] text-[12px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
                   effectiveContract === 'all'
-                    ? 'bg-[#1D5FD1] text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[#1D4ED8] text-white'
+                    : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                + Contract (C2C/C2H)
+                Include contracts
               </button>
             </div>
           </div>
@@ -774,7 +824,7 @@ export const CandidateBrowseJobsPage: React.FC = () => {
 
         <Link
           to="/candidate/profile"
-          className="text-[#1D5FD1] hover:underline font-medium text-[11px]"
+          className="inline-flex min-h-10 items-center text-blue-800 hover:underline font-semibold text-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
         >
           Manage profile preferences →
         </Link>
@@ -795,17 +845,18 @@ export const CandidateBrowseJobsPage: React.FC = () => {
         />
       ) : (
         <div>
-          <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
+          <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
             {filteredJobs.map((job) => {
               const isApplied = appliedReqIds.has(job.id);
               const jobCategory = classifyRequirement(job);
+              const budget = formatRequirementBudgetWithSubtitle(job);
               return (
-                <div key={job.id} className="py-4 space-y-2.5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
+                <article key={job.id} className="flex h-full flex-col rounded-lg border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300 hover:shadow-[0_2px_8px_rgba(15,35,60,0.06)]">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2 mb-1">
                         <span
-                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                          className={`inline-flex min-h-7 items-center rounded-md border px-2.5 text-[11px] font-semibold ${
                             jobCategory === 'it'
                               ? 'bg-blue-50 text-blue-700 border-blue-200'
                               : 'bg-purple-50 text-purple-700 border-purple-200'
@@ -813,43 +864,43 @@ export const CandidateBrowseJobsPage: React.FC = () => {
                         >
                           {REQUIREMENT_CATEGORY_LABEL[jobCategory]}
                         </span>
-                        <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10px] font-medium text-gray-700">
+                        <span className="inline-flex min-h-7 items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700">
                           {job.employment_type === 'full_time' ? 'FTE (Full-Time)' : job.employment_type.replace(/_/g, ' ')}
                         </span>
                       </div>
                       <RequirementRibbon requirement={job} />
-                      <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
+                      <h3 className="mt-1 text-[18px] font-semibold leading-snug tracking-[-0.02em] text-[#172D49]">
                         {job.title}
                       </h3>
-                      <p className="text-[13px] text-[var(--text-secondary)] mt-0.5 capitalize">
-                        {job.location} · {job.work_mode} ·{' '}
-                        <span className="font-mono tabular-nums">
-                          {formatExperienceRange(job.min_experience, job.max_experience)}
-                        </span>
+                      <p className="mt-1 text-[13px] text-slate-600">
+                        {displayClientName(job.organizations, 'candidate', job.client_org_id)}
                       </p>
                     </div>
-                    {isApplied ? (
-                      <Badge tone="success">Applied</Badge>
-                    ) : (
-                      <Button size="sm" onClick={() => setSelectedJob(job)}>
-                        Apply now
-                      </Button>
-                    )}
                   </div>
-                  <p className="text-[13px] text-[var(--text-secondary)] whitespace-pre-line line-clamp-2">
+                  <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-[12px] text-slate-600">
+                    <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-slate-500" />{job.location || 'Location flexible'} · <span className="capitalize">{job.work_mode || 'On-site'}</span></span>
+                    <span className="inline-flex items-center gap-1.5"><Briefcase className="h-3.5 w-3.5 text-slate-500" />{formatExperienceRange(job.min_experience, job.max_experience)}</span>
+                    {budget.formatted && budget.formatted !== '-' && <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800"><Wallet className="h-3.5 w-3.5" />{budget.formatted}</span>}
+                  </div>
+                  <p className="mt-4 line-clamp-3 text-[13px] leading-6 text-slate-600 whitespace-pre-line">
                     {job.description}
                   </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {job.skills.map((s) => (
+                  <div className="mt-4 flex flex-wrap gap-1.5 pb-4">
+                    {job.skills.slice(0, 5).map((s) => (
                       <span
                         key={s}
-                        className="inline-flex items-center rounded-[6px] border border-[var(--border)] px-2 py-0.5 text-[12px] text-[var(--text-primary)]"
+                        className="inline-flex min-h-7 items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700"
                       >
                         {s}
                       </span>
                     ))}
+                    {job.skills.length > 5 && <span className="inline-flex min-h-7 items-center px-1 text-[11px] font-medium text-slate-500">+{job.skills.length - 5} more</span>}
                   </div>
-                </div>
+                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-slate-200 pt-4">
+                    <span className="text-[12px] text-slate-500">{job.created_at ? `Posted ${formatRelativeTime(job.created_at)}` : 'Open job'}</span>
+                    {isApplied ? <Badge tone="success">Applied</Badge> : <Button size="sm" onClick={() => setSelectedJob(job)}>Apply now</Button>}
+                  </div>
+                </article>
               );
             })}
           </div>
@@ -922,6 +973,19 @@ export const CandidateApplicationsPage: React.FC = () => {
         description="Track your application stages, view scheduled interviews, or withdraw an application."
       />
 
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 sm:px-5">
+        <div className="flex items-center gap-3">
+          <span className="rounded-[9px] bg-[#EEF4FF] p-2 text-[#1D5FD1]"><FileText className="h-4 w-4" /></span>
+          <div>
+            <p className="text-[13px] font-semibold text-[var(--text-primary)]">Your application tracker</p>
+            <p className="text-[11px] text-[var(--text-secondary)]">{data?.count ?? 0} application{data?.count === 1 ? '' : 's'} submitted</p>
+          </div>
+        </div>
+        <Link to="/candidate/browse" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--primary-bg)] hover:underline">
+          Explore jobs <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
+
       {isLoading ? (
         <TableSkeleton rows={5} cols={4} />
       ) : error ? (
@@ -933,7 +997,22 @@ export const CandidateApplicationsPage: React.FC = () => {
         />
       ) : (
         <div>
-          <div className="overflow-x-auto">
+          <div className="space-y-3 sm:hidden">
+            {data.data.map((sub) => (
+              <article key={sub.id} className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4">
+                {sub.requirements && <RequirementRibbon requirement={sub.requirements} />}
+                <h2 className="mt-1 text-[15px] font-semibold text-[var(--text-primary)]">{sub.requirements?.title || 'Job'}</h2>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  <StageBadge stage={sub.stage} candidateView />
+                  <span className="text-[11px] text-[var(--text-secondary)]">Applied {formatLocalDate(sub.created_at)}</span>
+                </div>
+                <button type="button" onClick={() => setDrawerSubId(sub.id)} className="mt-4 flex min-h-10 w-full items-center justify-between border-t border-[var(--border)] pt-3 text-[12px] font-semibold text-[var(--primary-bg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-border)]">
+                  View timeline <ArrowRight className="h-4 w-4" />
+                </button>
+              </article>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto rounded-[12px] border border-[var(--border)] bg-[var(--surface)] sm:block">
             <table>
               <thead>
                 <tr>
@@ -948,7 +1027,7 @@ export const CandidateApplicationsPage: React.FC = () => {
                   <tr
                     key={sub.id}
                     onClick={() => setDrawerSubId(sub.id)}
-                    className="cursor-pointer"
+                    className="cursor-pointer transition-colors hover:bg-[var(--bg-subtle)]"
                   >
                     <td className="font-medium text-[var(--text-primary)]">
                       {sub.requirements && <RequirementRibbon requirement={sub.requirements} />}
@@ -1011,6 +1090,8 @@ export const CandidateProfilePage: React.FC = () => {
   const [currentTitle, setCurrentTitle] = useState('');
   const [location, setLocation] = useState('');
   const [expYears, setExpYears] = useState('0');
+  const [relevantExpYears, setRelevantExpYears] = useState('');
+  const [experienceError, setExperienceError] = useState<string | null>(null);
   const [skills, setSkills] = useState<string[]>([]);
   const [summary, setSummary] = useState('');
   const [email, setEmail] = useState('');
@@ -1029,6 +1110,7 @@ export const CandidateProfilePage: React.FC = () => {
       setSkills(myCandidate.skills || []);
       setSummary(myCandidate.summary || '');
       const pd = (myCandidate.parsed_data || {}) as Record<string, unknown>;
+      setRelevantExpYears(pd.relevant_experience_years == null ? '' : String(pd.relevant_experience_years));
       setOpenToContract(Boolean(pd.open_to_contract));
       setDomainCategory((pd.domain_category as 'it' | 'non_it') || classifyCandidate(myCandidate));
     }
@@ -1042,6 +1124,17 @@ export const CandidateProfilePage: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!myCandidate) return;
+    const currentExperience = Number(expYears);
+    const relevantExperience = relevantExpYears.trim() === '' ? null : Number(relevantExpYears);
+    if (expYears.trim() === '' || !Number.isFinite(currentExperience) || currentExperience < 0 || currentExperience > 60) {
+      setExperienceError('Enter current experience between 0 and 60 years.');
+      return;
+    }
+    if (relevantExperience !== null && (!Number.isFinite(relevantExperience) || relevantExperience < 0 || relevantExperience > currentExperience)) {
+      setExperienceError('Relevant experience must be between 0 and your current experience.');
+      return;
+    }
+    setExperienceError(null);
     setSaving(true);
     try {
       const existingPd = (myCandidate.parsed_data || {}) as Record<string, unknown>;
@@ -1049,11 +1142,12 @@ export const CandidateProfilePage: React.FC = () => {
         full_name: fullName.trim(),
         current_title: currentTitle.trim() || null,
         location: location.trim() || null,
-        total_experience_years: Number(expYears),
+        total_experience_years: currentExperience,
         skills,
         summary: summary.trim() || null,
         parsed_data: {
           ...existingPd,
+          relevant_experience_years: relevantExperience,
           open_to_contract: openToContract,
           domain_category: domainCategory,
         },
@@ -1130,10 +1224,13 @@ export const CandidateProfilePage: React.FC = () => {
     }
   };
 
+  const latestResume = evidenceHistory.find((doc) => doc.document_kind === 'resume' && doc.review_status !== 'rejected');
+  const resumePathToView = latestResume?.storage_path || myCandidate?.resume_path;
+
   const handleOpenResume = async () => {
-    if (!myCandidate?.resume_path) return;
+    if (!resumePathToView) return;
     try {
-      const signed = await getResumeSignedUrl(myCandidate.resume_path);
+      const signed = await getResumeSignedUrl(resumePathToView);
       window.open(signed, '_blank', 'noopener,noreferrer');
     } catch (err) {
       toast({
@@ -1154,34 +1251,77 @@ export const CandidateProfilePage: React.FC = () => {
     );
   }
 
+  const profileChecks: Array<[string, boolean]> = [
+    ['Current title', Boolean(myCandidate.current_title)],
+    ['Location', Boolean(myCandidate.location)],
+    ['Experience', Boolean(myCandidate.total_experience_years)],
+    ['Relevant experience', myCandidate.parsed_data?.relevant_experience_years != null],
+    ['Skills', Boolean(myCandidate.skills?.length)],
+    ['Summary', Boolean(myCandidate.summary)],
+    ['Resume', Boolean(resumePathToView)],
+  ];
+  const profileProgress = Math.round(profileChecks.filter(([, done]) => done).length / profileChecks.length * 100);
+  const nextProfileStep = profileChecks.find(([, done]) => !done)?.[0];
+
   return (
     <div className="max-w-2xl">
       <PageHeader
         title="My profile"
         description="Keep your skills, experience, and resume up to date to improve job match accuracy."
-        actions={
-          <div className="flex items-center gap-2">
-            {myCandidate.resume_path && (
-              <Button size="sm" variant="outline" onClick={handleOpenResume}>
-                View resume
-              </Button>
-            )}
-            <label className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
-              <span>Upload new resume version</span>
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx"
-                onChange={handleReplaceResume}
-                className="hidden"
-              />
-            </label>
-            <label className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
-              <span>Upload supporting document</span>
-              <input type="file" accept=".pdf,.doc,.docx" onChange={handleUploadSupportingDocument} className="hidden" />
-            </label>
-          </div>
-        }
       />
+
+      <section className="mb-5 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6" aria-label="Profile overview">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <Avatar name={myCandidate.full_name || 'Candidate'} />
+            <div className="min-w-0">
+              <h2 className="truncate text-[16px] font-semibold text-[var(--text-primary)]">{myCandidate.full_name || 'Your profile'}</h2>
+              <p className="text-[12px] text-[var(--text-secondary)]">{myCandidate.current_title || 'Add your current title'}{myCandidate.location ? ` · ${myCandidate.location}` : ''}</p>
+              <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                Current experience: {myCandidate.total_experience_years == null ? 'Not set' : `${myCandidate.total_experience_years} years`}
+                {' · '}Relevant experience: {myCandidate.parsed_data?.relevant_experience_years == null ? 'Not set' : `${myCandidate.parsed_data.relevant_experience_years} years`}
+              </p>
+              <a href="#candidate-experience" className="mt-1 inline-block text-[11px] font-medium text-[var(--primary-bg)] hover:underline">Edit experience</a>
+            </div>
+          </div>
+          <Link to="/candidate" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--primary-bg)] hover:underline">See matched jobs <ArrowRight className="h-3.5 w-3.5" /></Link>
+        </div>
+        <div className="mt-5 flex items-center justify-between gap-3 text-[12px]">
+          <span className="font-medium text-[var(--text-primary)]">Profile strength</span>
+          <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">{profileProgress}%</span>
+        </div>
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--track)]" role="progressbar" aria-label="Profile strength" aria-valuenow={profileProgress} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full rounded-full bg-[var(--primary-bg)] transition-[width]" style={{ width: `${profileProgress}%` }} />
+        </div>
+        <p className="mt-2 text-[11px] text-[var(--text-secondary)]">
+          {nextProfileStep ? `Next step: add ${nextProfileStep.toLowerCase()} to help recruiters understand your experience.` : 'Your profile has the essentials. Keep it current as your experience grows.'}
+        </p>
+      </section>
+
+      <section className="mb-5 rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6" aria-label="Resume">
+        <div className="flex items-start gap-3">
+          <span className="rounded-[9px] bg-[#EEF4FF] p-2 text-[#1D5FD1]"><FileText className="h-4 w-4" /></span>
+          <div>
+            <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">Your resume</h2>
+            <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
+              {latestResume?.review_status === 'pending' ? 'Your latest upload is awaiting review. You can still view it here.' : resumePathToView ? 'View your current resume or upload a newer version.' : 'No resume uploaded yet. Add one to complete your profile.'}
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={handleOpenResume} disabled={!resumePathToView}>
+            View resume
+          </Button>
+          <label className="inline-flex min-h-9 items-center rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--focus-border)]">
+            {resumePathToView ? 'Upload new version' : 'Upload resume'}
+            <input type="file" accept=".pdf,.doc,.docx" onChange={handleReplaceResume} className="sr-only" />
+          </label>
+          <label className="inline-flex min-h-9 items-center rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--focus-border)]">
+            Upload supporting document
+            <input type="file" accept=".pdf,.doc,.docx" onChange={handleUploadSupportingDocument} className="sr-only" />
+          </label>
+        </div>
+      </section>
 
       <CandidateEmploymentPanel candidateId={myCandidate.id} />
 
@@ -1245,19 +1385,34 @@ export const CandidateProfilePage: React.FC = () => {
             onChange={(e) => setCurrentTitle(e.target.value)}
           />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div id="candidate-experience" className="grid scroll-mt-6 grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
             label="Location"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
           />
           <Input
-            label="Total experience (years)"
+            label="Current experience (years)"
             type="number"
             step="0.5"
+            min="0"
+            max="60"
             value={expYears}
-            onChange={(e) => setExpYears(e.target.value)}
+            onChange={(e) => { setExpYears(e.target.value); setExperienceError(null); }}
           />
+        </div>
+        <div>
+          <Input
+            label="Relevant experience (years)"
+            type="number"
+            step="0.5"
+            min="0"
+            max="60"
+            value={relevantExpYears}
+            onChange={(e) => { setRelevantExpYears(e.target.value); setExperienceError(null); }}
+            error={experienceError || undefined}
+          />
+          <p className="mt-1 text-[11px] text-[var(--text-secondary)]">Years in roles similar to the jobs you want. This cannot exceed your current experience.</p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Input

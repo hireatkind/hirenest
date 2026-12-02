@@ -1,12 +1,11 @@
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { CandidateEmploymentSummary } from '../../components/domain/CandidateEmploymentSummary';
-import { CandidateResumeActions } from '../../components/domain/CandidateResumeActions';
 import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmploymentPanel';
 import React, { useState, useMemo } from 'react';
 import { ScheduleInterviewModal } from '../../components/domain/InterviewModals';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, CheckCircle2, Plus, ExternalLink } from 'lucide-react';
+import { Bot, CheckCircle2, Plus, Upload, ExternalLink } from 'lucide-react';
 import {
   PageHeader,
   Button,
@@ -51,10 +50,12 @@ import {
   fetchCandidates,
   fetchCandidateById,
   fetchCandidateContacts,
+  downloadResumeFile,
   fetchMatchesForCandidate,
   overrideMatchScore,
   updateCandidateProfile,
   updateCandidateContacts,
+  uploadCandidateResume,
   reassignCandidateVendor,
 } from '../../api/candidates';
 import {
@@ -75,6 +76,7 @@ import {
 } from '../../api/admin';
 import { useAuth } from '../../auth/AuthProvider';
 import { mapSupabaseError } from '../../lib/errors';
+import { computeFileSha256, validateResumeFile } from '../../lib/hash';
 import {
   ROUND_LABELS,
   STAGE_LABELS,
@@ -419,6 +421,10 @@ export const HqCandidateDetailPage: React.FC = () => {
   const [linkedin, setLinkedin] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const [resumePreview, setResumePreview] = useState<{ url: string; fileName: string; isPdf: boolean } | null>(null);
+  React.useEffect(() => () => {
+    if (resumePreview) URL.revokeObjectURL(resumePreview.url);
+  }, [resumePreview]);
 
   const [linkUserOpen, setLinkUserOpen] = useState(false);
   const [linkUserIdInput, setLinkUserIdInput] = useState('');
@@ -445,7 +451,7 @@ export const HqCandidateDetailPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['candidate_detail', id] });
       queryClient.invalidateQueries({ queryKey: ['candidates'] });
     } catch (err) {
-      toast({ title: 'Could not update vendor', description: String(err), tone: 'error' });
+      toast({ title: 'Could not update vendor', description: mapSupabaseError(err), tone: 'error' });
     } finally {
       setVendorReassigning(false);
     }
@@ -482,6 +488,26 @@ export const HqCandidateDetailPage: React.FC = () => {
     queryFn: () => fetchAuditLogs({ recordId: id!, page: 1 }),
     enabled: Boolean(id && isAdmin),
   });
+
+  const handleOpenResume = async () => {
+    if (!cand?.resume_path) return;
+    try {
+      const file = await downloadResumeFile(cand.resume_path);
+      const isPdf = await file.slice(0, 5).text() === '%PDF-';
+      const previewFile = isPdf ? new Blob([file], { type: 'application/pdf' }) : file;
+      setResumePreview({
+        url: URL.createObjectURL(previewFile),
+        fileName: cand.resume_path.split('/').pop() || 'resume',
+        isPdf,
+      });
+    } catch (err) {
+      toast({
+        title: 'Could not open resume',
+        description: mapSupabaseError(err),
+        tone: 'error',
+      });
+    }
+  };
 
   const handleSaveOverride = async () => {
     if (!overrideTarget || !overrideReasonInput.trim()) return;
@@ -592,6 +618,28 @@ export const HqCandidateDetailPage: React.FC = () => {
     }
   };
 
+  const handleReplaceResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !cand) return;
+    const err = validateResumeFile(file);
+    if (err) {
+      toast({ title: 'Invalid resume file', description: err, tone: 'error' });
+      return;
+    }
+    try {
+      const hash = await computeFileSha256(file);
+      await uploadCandidateResume(cand.id, file, hash);
+      toast({ title: 'Resume uploaded', tone: 'success' });
+      queryClient.invalidateQueries({ queryKey: ['candidate_detail', id] });
+    } catch (uploadErr) {
+      toast({
+        title: 'Resume upload failed',
+        description: mapSupabaseError(uploadErr),
+        tone: 'error',
+      });
+    }
+  };
+
   const handleLinkUserAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cand || !linkUserIdInput.trim()) return;
@@ -634,11 +682,21 @@ export const HqCandidateDetailPage: React.FC = () => {
         } yrs experience`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <CandidateResumeActions
-              key={cand.id}
-              candidate={cand}
-              onUploaded={() => void queryClient.invalidateQueries({ queryKey: ['candidate_detail', id] })}
-            />
+            {cand.resume_path && (
+              <Button size="sm" variant="outline" onClick={handleOpenResume}>
+                View resume
+              </Button>
+            )}
+            <label className="inline-flex items-center gap-1.5 h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] leading-[16px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
+              <Upload strokeWidth={1.5} className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              <span>{cand.resume_path ? 'Replace resume' : 'Upload resume'}</span>
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx"
+                onChange={handleReplaceResume}
+                className="hidden"
+              />
+            </label>
             {isAdmin && (
               <Button
                 size="sm"
@@ -1272,7 +1330,7 @@ export const HqCandidateDetailPage: React.FC = () => {
             />
           </div>
           <p className="text-[12px] leading-[16px] text-[var(--text-secondary)]">
-            Updating the vendor will synchronize both <code>owner_vendor_org_id</code> and <code>source_vendor_org_id</code>.
+            This changes the candidate&apos;s current vendor owner. Original source attribution is preserved.
           </p>
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setVendorReassignOpen(false)}>
@@ -1288,6 +1346,50 @@ export const HqCandidateDetailPage: React.FC = () => {
         </div>
       </Dialog>
 
+      {/* Resume Viewer Modal */}
+      {resumePreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Resume viewer">
+          <div className="bg-white rounded-[12px] shadow-xl w-[90vw] max-w-[900px] h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)]">
+              <div className="min-w-0">
+                <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">Resume preview</h3>
+                <p className="truncate text-[11px] text-[var(--text-secondary)]">{resumePreview.fileName}{cand?.full_name && cand.full_name !== 'N/A' ? ` · ${cand.full_name}` : ''}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={resumePreview.url}
+                  download={resumePreview.fileName}
+                  className="h-7 px-2.5 rounded-[6px] border border-[var(--border)] text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] inline-flex items-center gap-1"
+                >
+                  Download resume
+                </a>
+                <button
+                  type="button"
+                  aria-label="Close resume viewer"
+                  onClick={() => setResumePreview(null)}
+                  className="h-7 w-7 rounded-[6px] hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-secondary)]"
+                >
+                  &times;
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-1 min-h-0 flex-col bg-[var(--bg-subtle)]">
+              {resumePreview.isPdf ? (
+                <>
+                  <iframe src={resumePreview.url} title="Resume PDF preview" className="min-h-0 w-full flex-1" />
+                  <p className="border-t border-[var(--border)] px-4 py-2 text-center text-[11px] text-[var(--text-secondary)]">Preview blank? Use Download resume above to open the PDF directly.</p>
+                </>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                  <p className="text-[14px] font-semibold text-[var(--text-primary)]">This resume cannot be previewed in the browser</p>
+                  <p className="max-w-md text-[12px] text-[var(--text-secondary)]">Download {resumePreview.fileName} to view it in an app that supports this file type.</p>
+                  <a href={resumePreview.url} download={resumePreview.fileName} className="rounded-[6px] bg-[var(--primary-bg)] px-4 py-2 text-[12px] font-semibold text-[var(--primary-text)] hover:bg-[var(--primary-hover)]">Download resume</a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

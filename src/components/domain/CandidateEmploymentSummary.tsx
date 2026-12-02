@@ -11,11 +11,10 @@ export function CandidateEmploymentSummary({ candidate }: { candidate?: Candidat
     <div className="font-semibold">{value.employment_type}{value.current_company ? ` · ${value.current_company}` : ''}</div>
     {value.employment_type === 'FTE' ? <>
       <div>CTC: {money(value.current_ctc)} · ECTC: {money(value.expected_ctc)}</div>
-      {value.expected_ctc_reason && <div className="break-words">Expected CTC reason: {value.expected_ctc_reason}</div>}
       <div>Notice: {NOTICE_OPTIONS.find(o => o.value === value.notice_period)?.label || 'Not provided'}</div>
+      {value.last_working_day && <div>LWD: {value.last_working_day}</div>}
     </> : <div>Current rate: {money(value.current_rate)} · Expected: {money(value.expected_rate)}{value.rate_period ? ` / ${value.rate_period}` : ''}</div>}
-    {value.last_working_day && <div>Last working day: {value.last_working_day}</div>}
-    {value.expected_joining_date && <div>Expected joining date: {value.expected_joining_date}</div>}
+    {value.expected_joining_date && <div>Joining: {value.expected_joining_date}</div>}
     {value.joining_availability && <div>Availability: {value.joining_availability}</div>}
   </div>;
 }

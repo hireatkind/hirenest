@@ -15,9 +15,9 @@ export interface OnboardingDetails {
   employment_type: string;
   current_ctc: string;
   expected_ctc: string;
-  expected_ctc_reason: string;
   notice_period: string;
   last_working_day: string;
+  expected_joining_date: string;
   joining_availability: string;
   current_rate: string;
   expected_rate: string;
@@ -40,9 +40,9 @@ export const emptyOnboarding: OnboardingDetails = {
   employment_type: "FTE",
   current_ctc: "",
   expected_ctc: "",
-  expected_ctc_reason: "",
   notice_period: "",
   last_working_day: "",
+  expected_joining_date: "",
   joining_availability: "",
   current_rate: "",
   expected_rate: "",
@@ -55,15 +55,6 @@ export const emptyOnboarding: OnboardingDetails = {
   staffing_capabilities: [],
   engagement_models: [],
 };
-
-export function expectedCtcGuidance(currentCtc: string, expectedCtc: string) {
-  const current = Math.round(Number(currentCtc) * 100);
-  if (!Number.isFinite(current) || current <= 0) return null;
-  const min = Math.round(current * 130 / 100) / 100;
-  const max = Math.round(current * 145 / 100) / 100;
-  return { min, max, requiresReason: Number(expectedCtc) > max };
-}
-
 export function cleanOnboarding(d: OnboardingDetails, kind: RegistrationKind) {
   const out: Record<string, unknown> = Object.fromEntries(
     Object.entries(d).map(([k, v]) => [
@@ -86,14 +77,13 @@ export function cleanOnboarding(d: OnboardingDetails, kind: RegistrationKind) {
     if (d.employment_type === "FTE") {
       for (const key of ["current_rate", "expected_rate", "rate_period"])
         out[key] = null;
-      if (!expectedCtcGuidance(d.current_ctc, d.expected_ctc)?.requiresReason)
-        out.expected_ctc_reason = null;
+      if (d.notice_period !== "serving") out.last_working_day = null;
     } else
       for (const key of [
         "current_ctc",
         "expected_ctc",
-        "expected_ctc_reason",
         "notice_period",
+        "last_working_day",
       ])
         out[key] = null;
   } else
@@ -103,9 +93,9 @@ export function cleanOnboarding(d: OnboardingDetails, kind: RegistrationKind) {
       "employment_type",
       "current_ctc",
       "expected_ctc",
-      "expected_ctc_reason",
       "notice_period",
       "last_working_day",
+      "expected_joining_date",
       "joining_availability",
       "current_rate",
       "expected_rate",
@@ -156,11 +146,6 @@ export function validateCandidateEmployment(d: OnboardingDetails) {
   if (!['FTE', 'C2C', 'C2H'].includes(d.employment_type)) throw new Error('Choose FTE, C2C or C2H.');
   for (const key of (d.employment_type === 'FTE' ? ['current_ctc','expected_ctc'] : ['current_rate','expected_rate']) as Array<'current_ctc'|'expected_ctc'|'current_rate'|'expected_rate'>) {
     if (d[key] && (!Number.isFinite(Number(d[key])) || Number(d[key]) < 0)) throw new Error('Salary and rates must be non-negative numbers.');
-  }
-  if (d.employment_type === 'FTE'
-      && expectedCtcGuidance(d.current_ctc, d.expected_ctc)?.requiresReason
-      && !d.expected_ctc_reason.trim()) {
-    throw new Error('Explain why the expected CTC exceeds a 45% increase.');
   }
   if (d.employment_type === 'FTE' && d.notice_period === 'serving' && !d.last_working_day) throw new Error('Enter the last working day when serving notice.');
 }

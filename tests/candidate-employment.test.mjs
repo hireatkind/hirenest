@@ -40,26 +40,6 @@ test('employment validation rejects negative salary and missing serving-notice L
  assert.throws(()=>validateCandidateEmployment({...emptyOnboarding,current_ctc:'-1'}));
  assert.throws(()=>validateCandidateEmployment({...emptyOnboarding,notice_period:'serving'}));
 });
-test('CTC guidance shows the range and requires a reason only above the upper limit',()=>{
- const value = {...emptyOnboarding,current_ctc:'11',expected_ctc:'25',notice_period:'30_plus',last_working_day:'2026-12-01'};
- const html = fields(value);
- assert.match(html, /14[.,]3–15[.,]95/);
- assert.match(html, /Reason for expected CTC above 45%/);
- assert.equal(html.match(/>Last working day</g)?.length, 1);
- assert.doesNotMatch(html, /Expected joining date/);
- assert.throws(()=>validateCandidateEmployment({...value,expected_ctc_reason:' \t '}), /45%/);
- assert.doesNotThrow(()=>validateCandidateEmployment({...value,expected_ctc:'15.95'}));
- assert.doesNotThrow(()=>validateCandidateEmployment({...value,expected_ctc:'12'}));
- assert.doesNotThrow(()=>validateCandidateEmployment({...value,current_ctc:''}));
- const reason = 'Candidate has a competing offer.';
- const details = {...value, expected_ctc_reason: ` ${reason} `};
- assert.doesNotThrow(()=>validateCandidateEmployment(details));
- const payload = candidateEmploymentPayload(details);
- assert.equal(payload.expected_ctc, '25');
- assert.equal(payload.expected_ctc_reason, reason);
- assert.equal(payload.last_working_day, '2026-12-01');
- assert.equal(candidateEmploymentPayload({...details,expected_ctc:'15'}).expected_ctc_reason, null);
-});
 test('submission summary displays linked salary, notice, LWD and joining details; hidden data stays unavailable',()=>{
  const html=summary({employment_type:'FTE',currency:'INR',current_company:'Agency',current_ctc:500000,expected_ctc:700000,notice_period:'serving',last_working_day:'2026-12-01',expected_joining_date:'2026-12-02',joining_availability:'After notice'});
  for(const text of ['FTE','Agency','500,000','700,000','Serving Notice Period','2026-12-01','2026-12-02','After notice'])assert.ok(html.includes(text));

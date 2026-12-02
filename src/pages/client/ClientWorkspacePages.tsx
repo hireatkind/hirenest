@@ -852,15 +852,15 @@ export const ClientRequirementDetailPage: React.FC = () => {
   if (isManager) {
     if (req.status === 'draft') {
       allowedActions.push({ to: 'pending_approval', label: 'Submit for approval' });
-      allowedActions.push({ to: 'closed', label: 'Close' });
+      if (req.employment_type !== 'full_time') allowedActions.push({ to: 'closed', label: 'Close' });
     } else if (req.status === 'pending_approval') {
       allowedActions.push({ to: 'draft', label: 'Withdraw to draft' });
     } else if (req.status === 'open') {
       allowedActions.push({ to: 'on_hold', label: 'Put on hold' });
-      allowedActions.push({ to: 'closed', label: 'Close' });
+      if (req.employment_type !== 'full_time') allowedActions.push({ to: 'closed', label: 'Close' });
     } else if (req.status === 'on_hold') {
       allowedActions.push({ to: 'open', label: 'Reopen' });
-      allowedActions.push({ to: 'closed', label: 'Close' });
+      if (req.employment_type !== 'full_time') allowedActions.push({ to: 'closed', label: 'Close' });
     }
   }
 
