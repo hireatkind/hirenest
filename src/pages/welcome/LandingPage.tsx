@@ -561,7 +561,7 @@ function VendorTrustSection() {
               Network & Matching Powerhouse
             </div>
             <h2 className="type-display-lg !text-[clamp(28px,3.2vw,42px)]">
-              Trusted by 25+ Staffing Agencies & 450+ Verified Candidates
+              Trusted by 40+ Staffing Agencies & 500+ Verified Candidates
             </h2>
             <p className="text-[16px] leading-relaxed mt-3 max-w-2xl" style={{ color: INK_SOFT }}>
               Enterprise requirements routed with zero noise. Staffing vendors compete on transparent SLA timers, composite quality scorecards, and deterministic matching precision across India.
@@ -571,11 +571,11 @@ function VendorTrustSection() {
           {/* Quick Metrics */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[var(--zp-canvas-soft)] p-3 rounded-[12px] border shrink-0" style={{ borderColor: LINE }}>
             <div className="px-3 py-2 text-center border-r" style={{ borderColor: LINE }}>
-              <div className="text-[22px] font-bold font-mono tracking-tight" style={{ color: ACCENT }}>25+</div>
+              <div className="text-[22px] font-bold font-mono tracking-tight" style={{ color: ACCENT }}>40+</div>
               <div className="text-[11px] font-medium" style={{ color: INK_FAINT }}>Vendor Agencies</div>
             </div>
             <div className="px-3 py-2 text-center sm:border-r" style={{ borderColor: LINE }}>
-              <div className="text-[22px] font-bold font-mono tracking-tight" style={{ color: '#059669' }}>450+</div>
+              <div className="text-[22px] font-bold font-mono tracking-tight" style={{ color: '#059669' }}>500+</div>
               <div className="text-[11px] font-medium" style={{ color: INK_FAINT }}>Candidates in Pool</div>
             </div>
             <div className="px-3 py-2 text-center border-r" style={{ borderColor: LINE }}>
@@ -620,7 +620,7 @@ function VendorTrustSection() {
           </div>
         </div>
 
-        {/* 450+ Candidates in Matching Style Showcase */}
+        {/* 500+ Candidates in Matching Style Showcase */}
         <div className="rounded-[16px] border p-6 sm:p-8 bg-[#F8F9FC]" style={{ borderColor: LINE }}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-6 border-b" style={{ borderColor: LINE }}>
             <div>
@@ -637,7 +637,7 @@ function VendorTrustSection() {
                 Real-Time Candidate Matching Stream
               </h3>
               <p className="text-[13px] mt-0.5" style={{ color: INK_SOFT }}>
-                450+ profiles actively scored across skill overlap, domain depth, seniority, and SLA readiness.
+                500+ profiles actively scored across skill overlap, domain depth, seniority, and SLA readiness.
               </p>
             </div>
 
@@ -806,7 +806,7 @@ export const LandingPage: React.FC = () => {
 
       <HeroSection />
 
-      {/* Trusted by 25+ Staffing Agencies & 450+ Candidates in Matching Style */}
+      {/* Trusted by 40+ Staffing Agencies & 500+ Candidates in Matching Style */}
       <VendorTrustSection />
 
       {/* Platform, grouped by the role it serves — an editorial list, not a bento grid */}
