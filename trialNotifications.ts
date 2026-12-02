@@ -110,10 +110,21 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
     if (recipientError) throw recipientError;
     const { data: organization, error: orgError } = await sb
       .from("organizations")
-      .select("type,contact_email")
+      .select("name,type,contact_email")
       .eq("id", event.entity_id)
       .maybeSingle();
     if (orgError) throw orgError;
+    if (organization?.name === "Internal / Unmapped") {
+      const skipped = await sb.from("event_outbox").update({
+        status: "processed",
+        processed_at: new Date().toISOString(),
+        last_error: "Skipped: internal unmapped organization",
+        trial_claimed_until: null,
+      }).eq("id", event.id);
+      if (skipped.error) throw skipped.error;
+      summary.skipped += 1;
+      return;
+    }
     const emails = [
       ...new Set(
         [
