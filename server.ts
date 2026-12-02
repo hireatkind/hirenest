@@ -2874,8 +2874,14 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
   app.post('/api/subscriptions/reminders/run',async(req,res)=>{
     const auth=await authenticateStaffingCaller(req,{strict:true});
     if(!auth.ok||auth.role!=='admin'){res.status(403).json({error:'Admin access required.'});return;}
-    if(!getSupabaseAdmin()){res.status(503).json({error:'Server-side Supabase administration is not configured.'});return;}
+    const admin=getSupabaseAdmin();
+    if(!admin){res.status(503).json({error:'Server-side Supabase administration is not configured.'});return;}
     if(req.body?.simulatedServerNow){res.status(400).json({error:'Simulated timestamps are not accepted by the production reminder runner.'});return;}
+    if(req.body?.trialOnly===true){
+      try{const result=await runTrialNotificationJob(admin);res.json({ok:true,...result});}
+      catch(error){res.status(503).json({error:error instanceof Error?error.message:'Trial email job failed.'});}
+      return;
+    }
     try{const result=await runScheduledExpiryReminderJob();res.json({ok:true,serverNow:new Date().toISOString(),...result});}
     catch(error){res.status(503).json({error:error instanceof Error?error.message:'Reminder job failed.'});}
   });

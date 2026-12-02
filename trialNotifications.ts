@@ -39,6 +39,7 @@ function trialEmailHtml(kind: "reminder" | "expired" | "extended", expiry: strin
 
 /** Uses the existing transactional outbox. Missing email configuration leaves work pending. */
 export async function runTrialNotificationJob(sb: SupabaseClient) {
+  const summary = { claimed: 0, sent: 0, failed: 0, skipped: 0 };
   const queued = await sb.rpc("enqueue_trial_reminders");
   if (queued.error) throw queued.error;
   // One notice per trial expiry. The existing claim RPC handles concurrent workers
@@ -66,6 +67,7 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
   }
   const claimed = await sb.rpc("claim_trial_notifications", { p_limit: 25 });
   if (claimed.error) throw claimed.error;
+  summary.claimed = (claimed.data || []).length;
   for (const event of claimed.data || []) {
     const { data: subscription, error } = await sb
       .from("account_subscriptions")
@@ -95,6 +97,7 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
           last_error: "Cancelled: trial changed",
         })
         .eq("id", event.id);
+      summary.skipped += 1;
       continue;
     }
     const { data: recipients, error: recipientError } = await sb
@@ -131,7 +134,10 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
       .eq("id", event.id)
       .single();
     if (current.error) throw current.error;
-    if (current.data.processed_at) continue;
+    if (current.data.processed_at) {
+      summary.skipped += 1;
+      continue;
+    }
     const sent = await sendNotificationEmailViaSmtp({
       to: emails,
       subject,
@@ -155,5 +161,8 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
       )
       .eq("id", event.id);
     if (result.error) throw result.error;
+    if (sent.ok) summary.sent += 1;
+    else summary.failed += 1;
   }
+  return summary;
 }

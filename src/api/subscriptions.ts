@@ -151,6 +151,23 @@ export async function triggerExpiryRemindersJob(params?: {
   return res.json();
 }
 
+export async function sendDueTrialEmails(): Promise<{
+  ok: boolean;
+  claimed: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+}> {
+  const res = await fetch('/api/subscriptions/reminders/run', {
+    method: 'POST',
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ trialOnly: true }),
+  });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(result.error || 'Could not send trial emails.');
+  return result;
+}
+
 export async function createSubscriptionCheckoutOrder(params: {
   accountId?: string | null;
   accountName?: string;

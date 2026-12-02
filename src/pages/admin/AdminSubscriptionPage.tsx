@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   CalendarPlus,
   ShieldCheck,
+  Mail,
 } from 'lucide-react';
 import {
   Input,
@@ -30,6 +31,7 @@ import {
 } from '../../lib/enterpriseLifecycle';
 import { supabase } from '../../lib/supabase';
 import { useToast } from '../../components/ui/Toast';
+import { sendDueTrialEmails } from '../../api/subscriptions';
 
 function formatInr(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
@@ -90,6 +92,7 @@ export const AdminSubscriptionPage: React.FC = () => {
   const [assignPlan, setAssignPlan] = useState<string>('growth');
   const [assignReason,setAssignReason]=useState('');
   const [assignCycle, setAssignCycle] = useState<string>('annual');
+  const [trialEmailResult, setTrialEmailResult] = useState<string | null>(null);
 
   const { data: orgs, isLoading, error, refetch } = useQuery({
     queryKey: ['admin_org_subscriptions'],
@@ -130,6 +133,18 @@ export const AdminSubscriptionPage: React.FC = () => {
     },
   });
 
+  const trialEmailMutation = useMutation({
+    mutationFn: sendDueTrialEmails,
+    onSuccess: ({ sent, failed, skipped }) => {
+      const message = `${sent} sent, ${failed} failed, ${skipped} skipped.`;
+      setTrialEmailResult(message);
+      toast({ title: failed ? 'Some trial emails need attention' : 'Trial email check complete', description: message, tone: failed ? 'error' : 'success' });
+    },
+    onError: (err) => {
+      toast({ title: 'Could not send trial emails', description: err instanceof Error ? err.message : 'Unknown error', tone: 'error' });
+    },
+  });
+
   const orgPlanMap = new Map((orgs||[]).map(o=>[o.id,{planId:o.plan_id,planName:o.plan_id==='free_trial'?'Free Trial':o.plan_id,subscriptionStatus:o.subscription_status}]));
 
   const totalOrgs = orgs?.length ?? 0;
@@ -153,6 +168,18 @@ export const AdminSubscriptionPage: React.FC = () => {
           { label: 'Paid subscriptions', value: String(orgs?.filter(o=>o.subscription_status==='active').length||0) },
         ]}
       />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div>
+          <p className="text-[14px] font-semibold text-[var(--text-primary)]">Trial email delivery</p>
+          <p className="text-[13px] text-[var(--text-secondary)]">Send due 2-day reminders and expired-trial notices. Already sent notices are skipped.</p>
+          {trialEmailResult && <p className="mt-1 text-[13px] text-[var(--text-secondary)]">Last run: {trialEmailResult}</p>}
+        </div>
+        <Button onClick={() => trialEmailMutation.mutate()} loading={trialEmailMutation.isPending} disabled={trialEmailMutation.isPending}>
+          <Mail className="h-4 w-4" />
+          Send due trial emails
+        </Button>
+      </div>
 
       {/* Info Banner */}
       <div className="rounded-[12px] border border-[var(--accent)]/30 bg-[var(--accent)]/5 p-4 flex items-start gap-3">
