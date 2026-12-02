@@ -107,9 +107,18 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
       .eq("status", "active")
       .in("role", ["vendor_admin", "client_manager"]);
     if (recipientError) throw recipientError;
+    const { data: organization, error: orgError } = await sb
+      .from("organizations")
+      .select("type,contact_email")
+      .eq("id", event.entity_id)
+      .maybeSingle();
+    if (orgError) throw orgError;
     const emails = [
       ...new Set(
-        (recipients || []).map((r) => r.email as string).filter(Boolean),
+        [
+          ...(recipients || []).map((r) => r.email as string),
+          ...((recipients || []).some((r) => r.email) ? [] : [organization?.contact_email]),
+        ].filter((email): email is string => Boolean(email)),
       ),
     ];
     const expiry = new Intl.DateTimeFormat("en-IN", {
@@ -126,7 +135,7 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
             ? "Your HireNestOS trial ends in 2 days"
             : `${Number(event.payload.days_remaining)} ${Number(event.payload.days_remaining) === 1 ? "day" : "days"} left in your HireNestOS trial`;
     const baseUrl = (process.env.APP_BASE_URL || "https://os.hirenestworkforce.com").replace(/\/+$/, "");
-    const subscriptionUrl = `${baseUrl}/${recipients?.[0]?.role === "client_manager" ? "client" : "vendor"}/subscription`;
+    const subscriptionUrl = `${baseUrl}/${organization?.type === "client" ? "client" : "vendor"}/subscription`;
     // Recheck immediately before sending: approvals/conversions can happen after a claim.
     const current = await sb
       .from("event_outbox")
