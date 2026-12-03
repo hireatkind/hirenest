@@ -379,34 +379,7 @@ export const CandidateFormModal: React.FC<{
 
       try {
         const omitContact = item.employment.employment_type !== 'FTE';
-        const dupCheck = await checkCandidateDuplicate({
-          p_email: omitContact ? null : item.email || null,
-          p_phone: omitContact ? null : item.phone || null,
-          p_resume_hash: item.resumeHash || null,
-        });
-
-        if (dupCheck?.is_duplicate) {
-          duplicateCount += 1;
-          const existingName = dupCheck.existing_candidate_id
-            ? await fetchCandidateNameById(dupCheck.existing_candidate_id).catch(() => null)
-            : null;
-          setBulkItems((prev) =>
-            prev.map((r) =>
-              r.id === item.id
-                ? {
-                    ...r,
-                    status: 'duplicate',
-                    statusMessage: `Duplicate (${dupCheck.match_type || 'hash/contact'})`,
-                    existingCandidateId: dupCheck.existing_candidate_id,
-                    existingCandidateName: existingName,
-                  }
-                : r
-            )
-          );
-          continue;
-        }
-
-        const result = await createCandidateRpc({
+        const createParams = {
           p_employment: candidateEmploymentPayload(item.employment),
           p_full_name: item.full_name.trim() || 'Candidate',
           p_email: omitContact ? null : item.email.trim() || null,
@@ -418,7 +391,18 @@ export const CandidateFormModal: React.FC<{
           p_skills: item.skills.length > 0 ? item.skills : ['SQL', 'System Design'],
           p_summary: item.summary.trim() || null,
           p_resume_hash: item.resumeHash || null,
-        });
+        };
+        // The create RPC performs the duplicate check atomically. A timed-out
+        // request can be retried safely because the same resume hash/contact
+        // resolves to the existing candidate if the first call committed.
+        let result: Awaited<ReturnType<typeof createCandidateRpc>>;
+        try {
+          result = await createCandidateRpc(createParams);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!/statement timeout|57014|504 Gateway Timeout/i.test(message)) throw error;
+          result = await createCandidateRpc(createParams);
+        }
 
         if (result.status === 'duplicate') {
           duplicateCount += 1;
