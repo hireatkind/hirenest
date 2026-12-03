@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
 import { Button, Input, Select, Dialog, ErrorState } from "../ui/kit";
 import { useToast } from "../ui/Toast";
+import { mapSupabaseError } from "../../lib/errors";
 interface TrialRequest {
   id: string;
   org_id: string;
@@ -58,6 +59,10 @@ export function TrialExtensionRequests({
       return data;
     },
   });
+  const approvedForOrg = editing
+    ? (q.data || []).filter((request) => request.org_id === editing.org_id && request.status === "approved").length
+    : 0;
+  const requiresException = Boolean(editing && policy.data && approvedForOrg >= policy.data.max_standard_extensions);
   async function run(decision?: "approved" | "rejected") {
     setSaving(true);
     try {
@@ -87,7 +92,7 @@ export function TrialExtensionRequests({
     } catch (e) {
       toast({
         title: "Request failed",
-        description: e instanceof Error ? e.message : String(e),
+        description: mapSupabaseError(e),
         tone: "error",
       });
     } finally {
@@ -259,9 +264,16 @@ export function TrialExtensionRequests({
             Explicit exception to normal extension limit (higher approval
             required)
           </label>
+          {requiresException && (
+            <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+              This organisation has reached the normal extension limit ({policy.data?.max_standard_extensions}).
+              Select the exception above and use a Platform Admin or Super Admin account to approve it.
+              For vendors who submitted feedback, you can use Vendor Reactivation for the 14-day reactivation.
+            </p>
+          )}
           <div className="flex gap-2">
             <Button
-              disabled={reason.trim().length < 3}
+              disabled={reason.trim().length < 3 || (requiresException && !exception)}
               loading={saving}
               onClick={() => run("approved")}
             >
