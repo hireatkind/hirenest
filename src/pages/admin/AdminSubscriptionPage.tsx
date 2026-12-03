@@ -32,6 +32,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useToast } from '../../components/ui/Toast';
 import { sendDueTrialEmails } from '../../api/subscriptions';
+import { mapSupabaseError } from '../../lib/errors';
 
 function formatInr(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
@@ -99,6 +100,18 @@ export const AdminSubscriptionPage: React.FC = () => {
     queryFn: fetchOrgs,
   });
 
+  const { data: trialRequests = [] } = useQuery({
+    queryKey: ['trial_requests', undefined],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('list_trial_extension_requests', { p_org_id: null });
+      if (error) throw error;
+      return (data || []) as Array<{ id: string; org_id: string; status: string }>;
+    },
+  });
+  const pendingRequestByOrg = new Map(trialRequests
+    .filter((request) => request.status === 'pending')
+    .map((request) => [request.org_id, request.id]));
+
   const extendMutation = useMutation({
     mutationFn: async ({ orgId, days }: { orgId: string; days: number }) => {
       const {error}=await supabase.rpc('request_trial_extension',{p_org_id:orgId,p_days:days,p_reason:extensionReason});if(error)throw error;
@@ -112,7 +125,13 @@ export const AdminSubscriptionPage: React.FC = () => {
       toast({ title: 'Extension request created', description: `Review the request below before adding ${variables.days} days.`, tone: 'success' });
     },
     onError: (err) => {
-      toast({ title: 'Failed to extend trial', description: err instanceof Error ? err.message : 'Unknown error', tone: 'error' });
+      const code = (err as { code?: string } | null)?.code;
+      if (code === '23505') queryClient.invalidateQueries({ queryKey: ['trial_requests'] });
+      toast({
+        title: code === '23505' ? 'Extension request already pending' : 'Failed to request extension',
+        description: code === '23505' ? 'Review the existing request below to approve the extra days.' : mapSupabaseError(err),
+        tone: 'error',
+      });
     },
   });
 
@@ -278,13 +297,18 @@ export const AdminSubscriptionPage: React.FC = () => {
                             variant="outline"
                             size="sm"
                             onClick={() => {
+                              const pendingId = pendingRequestByOrg.get(org.id);
+                              if (pendingId) {
+                                document.getElementById(`trial-request-${pendingId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                return;
+                              }
                               setExtendOrgId(org.id);
                               setExtendDays('14');
                               setExtensionReason('');
                             }}
                           >
                             <CalendarPlus className="h-3.5 w-3.5" />
-                            Extend
+                            {pendingRequestByOrg.has(org.id) ? 'Review request' : 'Extend'}
                           </Button>
                           <Button
                             variant="outline"

@@ -182,7 +182,7 @@ export function TrialExtensionRequests({
           </thead>
           <tbody>
             {q.data?.map((r) => (
-              <tr key={r.id}>
+              <tr key={r.id} id={`trial-request-${r.id}`}>
                 <td>{r.org_name}</td>
                 <td>{new Date(r.requested_at).toLocaleDateString()}</td>
                 <td>Requested: +{r.requested_days}{r.approved_days != null && <div>Approved: +{r.approved_days}</div>}</td>
