@@ -148,6 +148,31 @@ export async function createCandidateRpc(params: {
   return data as CreateCandidateResult;
 }
 
+// Bulk imports commit the candidate before calculating matches so a slow
+// matching table cannot roll back the candidate and employment details.
+export async function createBulkCandidateRpc(params: Parameters<typeof createCandidateRpc>[0]): Promise<CreateCandidateResult> {
+  const { p_employment, ...candidate } = params;
+  const { data, error } = await supabase.rpc('create_candidate_for_bulk', {
+    p_candidate: candidate,
+    p_employment: p_employment ?? {},
+  });
+  if (error) throw error;
+  return data as CreateCandidateResult;
+}
+
+export async function finishBulkCandidateMatches(candidateId: string): Promise<void> {
+  // Each call writes only one match, keeping database work below the request
+  // timeout. The RPC checks candidate ownership on every call.
+  for (let i = 0; i < 1000; i += 1) {
+    const { data, error } = await supabase.rpc('recompute_next_candidate_match_for_import', {
+      p_candidate_id: candidateId,
+    });
+    if (error) throw error;
+    if (!data) return;
+  }
+  throw new Error('Candidate saved, but match calculation is still pending.');
+}
+
 // Section 5.3: Allowed direct update on candidates & candidate_contacts
 export async function updateCandidateProfile(
   candidateId: string,

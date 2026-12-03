@@ -16,6 +16,8 @@ import { DuplicateDialog } from './DuplicateDialog';
 import {
   checkCandidateDuplicate,
   createCandidateRpc,
+  createBulkCandidateRpc,
+  finishBulkCandidateMatches,
   uploadCandidateResume,
   fetchCandidateNameById,
   reassignCandidateVendor,
@@ -370,6 +372,7 @@ export const CandidateFormModal: React.FC<{
     setBulkSubmitting(true);
     let createdCount = 0;
     let duplicateCount = 0;
+    let warningCount = 0;
     let lastCreatedId = '';
 
     for (const item of readyItems) {
@@ -397,11 +400,11 @@ export const CandidateFormModal: React.FC<{
         // resolves to the existing candidate if the first call committed.
         let result: Awaited<ReturnType<typeof createCandidateRpc>>;
         try {
-          result = await createCandidateRpc(createParams);
+          result = await createBulkCandidateRpc(createParams);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           if (!/statement timeout|57014|504 Gateway Timeout/i.test(message)) throw error;
-          result = await createCandidateRpc(createParams);
+          result = await createBulkCandidateRpc(createParams);
         }
 
         if (result.status === 'duplicate') {
@@ -425,10 +428,19 @@ export const CandidateFormModal: React.FC<{
           continue;
         }
 
+        let importWarning = '';
         if (item.file && item.resumeHash) {
-          await uploadCandidateResume(result.candidate_id, item.file, item.resumeHash, { reparse: false }).catch(
-            () => undefined
-          );
+          try {
+            await uploadCandidateResume(result.candidate_id, item.file, item.resumeHash, { reparse: false });
+          } catch (error) {
+            importWarning = `Candidate saved, but resume upload failed: ${mapSupabaseError(error)}`;
+          }
+        }
+
+        try {
+          await finishBulkCandidateMatches(result.candidate_id);
+        } catch (error) {
+          importWarning = `${importWarning ? `${importWarning} ` : ''}Candidate saved, but matching is pending: ${mapSupabaseError(error)}`;
         }
 
         if (isAdmin && selectedVendorOrgId) {
@@ -436,6 +448,7 @@ export const CandidateFormModal: React.FC<{
         }
 
         createdCount += 1;
+        if (importWarning || result.employment_saved === false) warningCount += 1;
         lastCreatedId = result.candidate_id;
         setBulkItems((prev) =>
           prev.map((r) =>
@@ -443,9 +456,9 @@ export const CandidateFormModal: React.FC<{
               ? {
                   ...r,
                   status: 'created',
-                  statusMessage: result.employment_saved === false
+                  statusMessage: importWarning || (result.employment_saved === false
                     ? result.employment_message || 'Created; employment details were skipped because your role does not have access.'
-                    : 'Created',
+                    : 'Created'),
                 }
               : r
           )
@@ -471,13 +484,15 @@ export const CandidateFormModal: React.FC<{
       toast({
         title: `Bulk upload complete: ${createdCount} candidate(s) created`,
         description:
-          duplicateCount > 0
-            ? `${duplicateCount} duplicate resume(s) skipped.`
-            : 'All parsed candidates added to your pool.',
-        tone: 'success',
+          warningCount > 0
+            ? `${warningCount} candidate(s) need attention. Review the messages in this upload window.`
+            : duplicateCount > 0
+              ? `${duplicateCount} duplicate resume(s) skipped.`
+              : 'All parsed candidates added to your pool.',
+        tone: warningCount > 0 ? 'info' : 'success',
       });
       onCreated(lastCreatedId);
-      if (duplicateCount === 0) {
+      if (duplicateCount === 0 && warningCount === 0) {
         setBulkItems([]);
         onClose();
       }
@@ -986,6 +1001,9 @@ export const CandidateFormModal: React.FC<{
                           )}
                           {item.status === 'created' && (
                             <Badge tone="emerald">Imported</Badge>
+                          )}
+                          {item.status === 'created' && item.statusMessage && item.statusMessage !== 'Created' && (
+                            <Badge tone="amber">{item.statusMessage}</Badge>
                           )}
                           {item.status === 'duplicate' && (
                             <div className="flex items-center gap-1.5">
