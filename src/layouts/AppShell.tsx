@@ -57,7 +57,7 @@ import type { AppRole } from '../types/db';
 interface NavItem {
   label: string;
   to: string;
-  icon: React.FC<{ className?: string; strokeWidth?: number }>;
+  icon?: React.FC<{ className?: string; strokeWidth?: number }>;
   badgeCount?: number;
 }
 
@@ -294,7 +294,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         title: 'Pipeline',
         items: [
           { label: 'Dashboard', to: `${basePrefix}`, icon: LayoutDashboard },
-          ...(role === 'admin' ? [{ label: 'AI workforce', to: '/admin/ai-workforce', icon: Sparkles }] : []),
+          ...(role === 'admin' ? [{ label: 'AI workforce', to: '/admin/ai-workforce' }] : []),
           { label: 'Requirements', to: `${basePrefix}/requirements`, icon: Briefcase },
           { label: 'Candidates', to: `${basePrefix}/candidates`, icon: Users },
           { label: 'Submissions', to: `${basePrefix}/submissions`, icon: GitPullRequest },
@@ -540,12 +540,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     {({ isActive }) => (
                       <>
                         <span className="flex items-center gap-2.5 truncate">
-                          <Icon
+                          {Icon && <Icon
                             strokeWidth={1.75}
                             className={`h-4 w-4 shrink-0 ${
                               isActive ? 'text-[#4F8EEE]' : 'text-[var(--sidebar-muted)]'
                             }`}
-                          />
+                          />}
                           <span className="truncate">{item.label}</span>
                         </span>
                         {item.badgeCount !== undefined && item.badgeCount > 0 && (
