@@ -70,6 +70,7 @@ export function TrialExtensionRequests({
     ? (q.data || []).filter((request) => request.org_id === editing.org_id && request.status === "approved").length
     : 0;
   const requiresException = Boolean(editing && policy.data && approvedForOrg >= policy.data.max_standard_extensions);
+  const missingClientFeedback = Boolean(editing && (!editing.feedback_experience || !editing.feedback_challenge || !editing.feedback_suggestion));
   async function run(decision?: "approved" | "rejected") {
     setSaving(true);
     try {
@@ -300,6 +301,11 @@ export function TrialExtensionRequests({
               <p><strong>Improve:</strong> {editing.feedback_suggestion}</p>
             </div>
           )}
+          {missingClientFeedback && (
+            <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+              Client feedback has not been submitted. Ask the organisation to open Subscription and select Share trial feedback on this request before approving it.
+            </p>
+          )}
           <Select label="Days to approve" value={approvedDays} onChange={e => setApprovedDays(e.target.value)} options={[14,21,30].map(n=>({value:String(n),label:`${n} days`}))} />
           <Input
             label="Approval / rejection reason"
@@ -335,7 +341,7 @@ export function TrialExtensionRequests({
           )}
           <div className="flex gap-2">
             <Button
-              disabled={reason.trim().length < 3 || (requiresException && !exception)}
+              disabled={reason.trim().length < 3 || missingClientFeedback || (requiresException && !exception)}
               loading={saving}
               onClick={() => run("approved")}
             >
