@@ -355,6 +355,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     if (role === 'client_manager' || role === 'client_member') {
       const items: NavItem[] = [
         { label: 'Dashboard', to: '/client', icon: LayoutDashboard },
+        { label: 'AI workforce', to: '/client/ai-workforce' },
         { label: 'Requirements', to: '/client/requirements', icon: Briefcase },
         { label: 'Candidates for review', to: '/client/candidates', icon: Users },
         {
@@ -398,6 +399,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           title: 'Workspace',
           items: [
             { label: 'Dashboard', to: '/vendor', icon: LayoutDashboard },
+            { label: 'AI workforce', to: '/vendor/ai-workforce' },
             { label: 'Open requirements', to: '/vendor/requirements', icon: Briefcase },
             { label: 'Candidates', to: '/vendor/candidates', icon: Users },
             { label: 'Match requirements', to: '/vendor/matches', icon: Sparkles },
@@ -422,6 +424,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       return [
         {
           items: [
+            { label: 'AI workforce', to: '/candidate/ai-workforce' },
             { label: 'Jobs for me', to: '/candidate', icon: Briefcase },
             { label: 'Browse open jobs', to: '/candidate/browse', icon: FileSearch },
             { label: 'My applications', to: '/candidate/applications', icon: GitPullRequest },

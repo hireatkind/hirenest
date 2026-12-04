@@ -5758,9 +5758,9 @@ Return JSON array of objects with fields: targetSkill, question.`;
   // business needs only; no names, emails, resumes or candidate identifiers.
   app.post('/api/ai-workforce/insights', async (req, res) => {
     const auth = await authenticateStaffingCaller(req, { strict: true });
-    if (!auth.ok || auth.role !== 'admin') { res.status(403).json({ error: 'Admin access required.' }); return; }
+    if (!auth.ok || !['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member','candidate'].includes(auth.role)) { res.status(403).json({ error: 'Workspace access required.' }); return; }
     const kind = req.body?.kind;
-    if (kind !== 'leads' && kind !== 'revenue') { res.status(400).json({ error: 'Choose leads or revenue.' }); return; }
+    if (kind !== 'revenue' && !(kind === 'leads' && auth.role === 'admin')) { res.status(400).json({ error: 'This insight is not available for your role.' }); return; }
     const db = getSupabaseAdmin();
     const ai = getGenAIClient();
     if (!db || !ai) { res.status(503).json({ error: 'Database or Gemini is not configured.' }); return; }
@@ -5779,18 +5779,30 @@ Return JSON array of objects with fields: targetSkill, question.`;
           challenges: scrubPII(String(row.current_challenges || '').slice(0, 300)), status: row.status,
         }));
       } else {
-        const [subscriptions, requirements, submissions] = await Promise.all([
-          db.from('account_subscriptions').select('plan_id,subscription_status').limit(1000),
-          db.from('requirements').select('status,employment_type').limit(1000),
-          db.from('submissions').select('stage').limit(1000),
-        ]);
+        let rq = db.from('requirements').select('status,employment_type').limit(1000);
+        let sq = db.from('submissions').select('stage').limit(1000);
+        if (auth.role === 'admin' || auth.role === 'recruiter') {
+          // Internal staffing view is platform wide.
+        } else if (auth.role.startsWith('vendor_')) {
+          sq = db.from('submissions').select('stage').eq('vendor_org_id', auth.orgId).limit(1000);
+          rq = db.from('requirements').select('status,employment_type').in('id',
+            (await db.from('requirement_vendor_shares').select('requirement_id').eq('vendor_org_id', auth.orgId).is('revoked_at', null)).data?.map((x: any) => x.requirement_id) || ['00000000-0000-0000-0000-000000000000']).limit(1000);
+        } else if (auth.role.startsWith('client_')) {
+          rq = db.from('requirements').select('status,employment_type').eq('client_org_id', auth.orgId).limit(1000);
+          sq = db.from('submissions').select('stage').in('requirement_id', (await db.from('requirements').select('id').eq('client_org_id', auth.orgId)).data?.map((x: any) => x.id) || ['00000000-0000-0000-0000-000000000000']).limit(1000);
+        } else {
+          const { data: candidate } = await db.from('candidates').select('id').eq('user_id', auth.userId).maybeSingle();
+          sq = db.from('submissions').select('stage').eq('candidate_id', candidate?.id || '00000000-0000-0000-0000-000000000000').limit(1000);
+          rq = db.from('requirements').select('status,employment_type').in('id', (await db.from('submissions').select('requirement_id').eq('candidate_id', candidate?.id || '00000000-0000-0000-0000-000000000000')).data?.map((x: any) => x.requirement_id) || ['00000000-0000-0000-0000-000000000000']).limit(1000);
+        }
+        const subscriptions = auth.role === 'admin' ? await db.from('account_subscriptions').select('plan_id,subscription_status').limit(1000) : { data: [], error: null } as any;
+        const [requirements, submissions] = await Promise.all([rq, sq]);
         if (subscriptions.error || requirements.error || submissions.error) throw subscriptions.error || requirements.error || submissions.error;
         const counts = (rows: any[], key: string) => rows.reduce((acc: Record<string, number>, row: any) => {
           const value = String(row[key] || 'unknown'); acc[value] = (acc[value] || 0) + 1; return acc;
         }, {});
         evidence = {
-          accountsByPlan: counts(subscriptions.data || [], 'plan_id'),
-          accountsByStatus: counts(subscriptions.data || [], 'subscription_status'),
+          ...(auth.role === 'admin' ? { accountsByPlan: counts(subscriptions.data || [], 'plan_id'), accountsByStatus: counts(subscriptions.data || [], 'subscription_status') } : {}),
           requirementsByStatus: counts(requirements.data || [], 'status'),
           submissionsByStage: counts(submissions.data || [], 'stage'),
         };

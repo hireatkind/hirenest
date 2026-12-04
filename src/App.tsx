@@ -272,6 +272,7 @@ function AppRoutes() {
           </RequireRole>
         }
       >
+        <Route path="ai-workforce" element={<AiWorkforcePage />} />
         <Route path="my-access" element={<MyAccessPage />} />
         <Route index element={<RecruiterHome />} />
         <Route path="requirements" element={<HqRequirementsListPage />} />
@@ -303,6 +304,7 @@ function AppRoutes() {
         }
       >
         <Route index element={<ClientDashboardPage />} />
+        <Route path="ai-workforce" element={<AiWorkforcePage />} />
         <Route path="requirements" element={<ClientRequirementsPage />} />
         <Route path="requirements/:id" element={<ClientRequirementDetailPage />} />
         <Route path="candidates" element={<ClientCandidatesReviewPage />} />
@@ -328,6 +330,7 @@ function AppRoutes() {
         }
       >
         <Route index element={<VendorDashboardPage />} />
+        <Route path="ai-workforce" element={<AiWorkforcePage />} />
         <Route path="requirements" element={<VendorRequirementsPage />} />
         <Route path="requirements/:id" element={<VendorRequirementDetailPage />} />
         <Route path="candidates" element={<VendorCandidatePoolPage />} />
@@ -367,6 +370,7 @@ function AppRoutes() {
           </RequireRole>
         }
       >
+        <Route path="ai-workforce" element={<AiWorkforcePage />} />
         <Route index element={<CandidateJobsForMePage />} />
         <Route path="browse" element={<CandidateBrowseJobsPage />} />
         <Route path="applications" element={<CandidateApplicationsPage />} />
