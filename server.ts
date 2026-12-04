@@ -1892,6 +1892,11 @@ async function startServer() {
   // ==========================================================================
   app.post('/api/resumes/parse', async (req, res) => {
     try {
+      const auth = await authenticateStaffingCaller(req, { strict: true });
+      if (!auth.ok) { res.status(401).json({ error: 'Please sign in to parse a resume.' }); return; }
+      if (!['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member','candidate'].includes(auth.role)) {
+        res.status(403).json({ error: 'Resume parsing is not available for this role.' }); return;
+      }
       const { fileName, mimeType, base64Data } = req.body as {
         fileName?: string;
         mimeType?: string;
@@ -1899,7 +1904,11 @@ async function startServer() {
       };
 
       const safeFileName = (fileName || 'resume.pdf').trim();
+      if (!/\.(pdf|doc|docx)$/i.test(safeFileName)) { res.status(415).json({ error: 'Upload a PDF or Word resume.' }); return; }
+      if (typeof base64Data !== 'string' || !base64Data.trim()) { res.status(400).json({ error: 'Choose a resume file first.' }); return; }
+      if (base64Data.length > 14_000_000) { res.status(413).json({ error: 'Resume file is too large. Maximum size is 10 MB.' }); return; }
       const buf = base64Data ? Buffer.from(base64Data, 'base64') : Buffer.alloc(0);
+      if (!buf.length || buf.length > 10 * 1024 * 1024) { res.status(400).json({ error: 'This resume file is empty or larger than 10 MB.' }); return; }
       const extractedText = extractTextFromResumeBuffer(buf, safeFileName);
       const baseline = extractStructuredFieldsFromText(extractedText, safeFileName);
 
@@ -3287,9 +3296,20 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       return;
     }
 
-    const auth = await authenticateStaffingCaller(req);
-    const callerRole = auth.ok ? auth.role : 'admin';
-    const callerUserId = auth.ok ? auth.userId : 'workspace_user';
+    const auth = await authenticateStaffingCaller(req, { strict: true });
+    if (!auth.ok) { res.status(401).json({ error: 'Please sign in to use AI tools.' }); return; }
+    const callerRole = auth.role;
+    const callerUserId = auth.userId;
+    const featureRoles: Record<string, string[]> = {
+      suggest_skills: ['admin','recruiter','client_manager','client_member'],
+      improve_jd: ['admin','recruiter','client_manager','client_member'],
+      suggest_interview_questions: ['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member'],
+      tidy_feedback_notes: ['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member'],
+      evaluate_screening_responses: ['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member'],
+      general_chat: ['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member'],
+    };
+    if (!featureRoles[feature]) { res.status(400).json({ error: 'Unknown AI feature.' }); return; }
+    if (!featureRoles[feature].includes(callerRole)) { res.status(403).json({ error: 'This AI feature is not available for your role.' }); return; }
 
     const rate = checkUserRateLimit(callerUserId);
     res.setHeader('X-RateLimit-Remaining', String(rate.remaining));
@@ -4367,24 +4387,31 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
   });
 
   app.post('/api/submissions/validation-questions', async (req, res) => {
+    const auth = await authenticateStaffingCaller(req, { strict: true });
+    if (!auth.ok) { res.status(401).json({ error: 'Please sign in to generate screening questions.' }); return; }
+    if (!['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member'].includes(auth.role)) {
+      res.status(403).json({ error: 'Screening question generation is not available for this role.' }); return;
+    }
     const {
       missingSkills = [],
       matchedSkills = [],
       requirementTitle = 'Target Role',
-      candidateName = 'Candidate',
     } = req.body || {};
 
-    const skillsList: string[] = Array.isArray(missingSkills) && missingSkills.length > 0
-      ? missingSkills.map(String)
+    const rawSkills = Array.isArray(missingSkills) && missingSkills.length > 0
+      ? missingSkills
       : Array.isArray(matchedSkills)
-        ? matchedSkills.map(String)
+        ? matchedSkills
         : ['Core Architecture'];
+    const skillsList = rawSkills.map((value: unknown) => String(value).trim().slice(0, 80)).filter(Boolean).slice(0, 20);
+    const safeRequirementTitle = String(requirementTitle || 'Target Role').replace(/[\r\n"\\]/g, ' ').slice(0, 160);
+    if (!skillsList.length) { res.status(400).json({ error: 'Provide at least one skill to validate.' }); return; }
 
     const geminiKey = resolveServerGeminiApiKey();
     if (geminiKey) {
       try {
         const ai = new GoogleGenAI({ apiKey: geminiKey });
-        const prompt = `Generate ${Math.min(5, Math.max(3, skillsList.length))} concise, high-signal 10-minute recruiter validation interview questions for candidate "${candidateName}" applying to "${requirementTitle}".
+        const prompt = `Generate ${Math.min(5, Math.max(3, skillsList.length))} concise, high-signal 10-minute recruiter validation interview questions for the role "${safeRequirementTitle}".
 Focus specifically on verifying hands-on production evidence for these missing or unclear skills: ${skillsList.join(', ')}.
 Return JSON array of objects with fields: targetSkill, question.`;
         const response = await ai.models.generateContent({
@@ -4433,7 +4460,7 @@ Return JSON array of objects with fields: targetSkill, question.`;
       questions: skillsList.slice(0, 5).map((skill, idx) => ({
         id: `vq_det_${Date.now()}_${idx}`,
         targetSkill: skill,
-        question: `Your resume does not explicitly detail hands-on production depth with ${skill} for the ${requirementTitle} role. Can you walk through a specific project where you implemented ${skill}, your architectural decisions, and measurable results?`,
+        question: `The resume does not explicitly detail hands-on production depth with ${skill} for the ${safeRequirementTitle} role. Can you walk through a specific project where you implemented ${skill}, your decisions, and measurable results?`,
         candidateAnswer: '',
         recruiterNotes: '',
         evidenceRecorded: '',

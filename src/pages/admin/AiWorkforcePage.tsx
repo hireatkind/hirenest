@@ -7,6 +7,7 @@ import { useAuth } from '../../auth/AuthProvider';
 import { sendGeneralStaffingChat } from '../../api/ai';
 
 type BriefKind = 'leads' | 'revenue';
+type BusyTool = BriefKind | 'assistant' | null;
 const workflows = [
   { title: 'AI Lead & Opportunity Intelligence', detail: 'Spot the next action from your active enquiries, requirements and pipeline.', icon: BriefcaseBusiness, roles: ['admin','client_manager','client_member','vendor_admin','vendor_recruiter'], kind: 'leads' as BriefKind },
   { title: 'AI Resume Intelligence', detail: 'Parse a resume and review extracted candidate evidence.', icon: FileSearch, roles: ['admin','recruiter','client_manager','client_member','vendor_admin','vendor_recruiter','candidate'] },
@@ -30,7 +31,7 @@ export const AiWorkforcePage: React.FC = () => {
     if (title.includes('Lead')) return profile?.role === 'admin' ? '/admin/early-access' : `${prefix}/requirements`;
     return prefix;
   };
-  const [busy, setBusy] = useState<BriefKind | null>(null);
+  const [busy, setBusy] = useState<BusyTool>(null);
   const [resumeBusy, setResumeBusy] = useState(false);
   const [parsedResume, setParsedResume] = useState<ParsedCandidateResume | null>(null);
   const [brief, setBrief] = useState<{ kind: BriefKind; text: string } | null>(null);
@@ -58,13 +59,13 @@ export const AiWorkforcePage: React.FC = () => {
   };
   const askAssistant = async () => {
     if (!assistantPrompt.trim() || busy) return;
-    setBusy('revenue'); setError('');
+    setBusy('assistant'); setError('');
     try { const answer = await sendGeneralStaffingChat([{ role: 'user', text: assistantPrompt.trim() }]); setAssistantReply(answer.text || 'No response returned.'); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Assistant is unavailable.'); }
     finally { setBusy(null); }
   };
   return <div className="space-y-6">
-    <PageHeader title="AI workforce" description="Resume intelligence and revenue insights for your workspace." />
+    <PageHeader title="AI workforce" description="Eight shared AI services, with tools for your role and workspace." />
     <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5">
       <h2 className="text-[18px] font-semibold">Resume Intelligence</h2>
       <p className="mt-1 text-[13px] text-[var(--text-secondary)]">Parse a resume to review extracted experience and skills. This preview does not save the candidate or resume.</p>
@@ -97,7 +98,7 @@ export const AiWorkforcePage: React.FC = () => {
         </div>
       </article>)}
     </div>
-    {workflows.some((f) => f.title === 'AI Recruitment Assistant' && f.roles.includes(profile?.role || '')) && <section id="ai-recruitment-assistant" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"><h2 className="text-lg font-semibold">AI Recruitment Assistant</h2><div className="mt-3 flex flex-col gap-2 sm:flex-row"><input className="min-h-10 min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-sm" value={assistantPrompt} onChange={(e) => setAssistantPrompt(e.target.value)} placeholder="Ask about a recruitment workflow…"/><Button onClick={askAssistant} disabled={!assistantPrompt.trim() || busy !== null}>Ask Gemini</Button></div>{assistantReply && <p className="mt-3 whitespace-pre-wrap text-sm leading-6">{assistantReply}</p>}</section>}
+    {workflows.some((f) => f.title === 'AI Recruitment Assistant' && f.roles.includes(profile?.role || '')) && <section id="ai-recruitment-assistant" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5"><h2 className="text-lg font-semibold">AI Recruitment Assistant</h2><div className="mt-3 flex flex-col gap-2 sm:flex-row"><input className="min-h-10 min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-sm" value={assistantPrompt} onChange={(e) => setAssistantPrompt(e.target.value)} placeholder="Ask about a recruitment workflow…"/><Button onClick={askAssistant} disabled={!assistantPrompt.trim() || busy !== null}>{busy === 'assistant' ? 'Thinking…' : 'Ask Gemini'}</Button></div>{assistantReply && <p className="mt-3 whitespace-pre-wrap text-sm leading-6">{assistantReply}</p>}</section>}
     {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-[13px] text-red-800">{error}</p>}
     {brief && <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5" aria-live="polite">
       <h3 className="text-[17px] font-semibold">{brief.kind === 'leads' ? 'Enquiry opportunities' : 'Revenue opportunities'}</h3>
