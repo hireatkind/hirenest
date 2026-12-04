@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
-import { Button, Input, Select, Dialog, ErrorState } from "../ui/kit";
+import { Button, Input, Select, Textarea, Dialog, ErrorState } from "../ui/kit";
 import { useToast } from "../ui/Toast";
 import { mapSupabaseError } from "../../lib/errors";
 interface TrialRequest {
@@ -18,6 +18,9 @@ interface TrialRequest {
   follow_up_date: string | null;
   previous_expiry: string | null;
   new_expiry: string | null;
+  feedback_experience?: string | null;
+  feedback_challenge?: string | null;
+  feedback_suggestion?: string | null;
 }
 export function TrialExtensionRequests({
   orgId,
@@ -36,6 +39,10 @@ export function TrialExtensionRequests({
   const [exception, setException] = useState(false);
   const [editing, setEditing] = useState<TrialRequest | null>(null);
   const [saving, setSaving] = useState(false);
+  const [experience, setExperience] = useState("");
+  const [challenge, setChallenge] = useState("");
+  const [suggestion, setSuggestion] = useState("");
+  const [feedbackRequestId, setFeedbackRequestId] = useState<string | null>(null);
   const q = useQuery({
     queryKey: ["trial_requests", orgId],
     queryFn: async () => {
@@ -76,15 +83,17 @@ export function TrialExtensionRequests({
             p_exception: exception,
             p_approved_days: Number(approvedDays),
           }
-        : { p_org_id: orgId, p_days: Number(days), p_reason: reason };
+        : { p_org_id: orgId, p_days: Number(days), p_reason: reason,
+            p_experience: experience, p_challenge: challenge, p_suggestion: suggestion };
       const { error } = await supabase.rpc(
-        decision ? "review_trial_extension" : "request_trial_extension",
+        decision ? "review_trial_extension" : "request_trial_extension_with_feedback",
         args,
       );
       if (error) throw error;
       await qc.invalidateQueries();
       setEditing(null);
       setReason("");
+      if (!decision) { setExperience(""); setChallenge(""); setSuggestion(""); }
       toast({
         title: decision ? "Trial request reviewed" : "Extension requested",
         tone: "success",
@@ -98,6 +107,23 @@ export function TrialExtensionRequests({
     } finally {
       setSaving(false);
     }
+  }
+  async function saveFeedback() {
+    if (!feedbackRequestId) return;
+    setSaving(true);
+    try {
+      const { error } = await supabase.rpc("submit_trial_extension_feedback", {
+        p_request_id: feedbackRequestId, p_experience: experience,
+        p_challenge: challenge, p_suggestion: suggestion,
+      });
+      if (error) throw error;
+      await qc.invalidateQueries({ queryKey: ["trial_requests"] });
+      setFeedbackRequestId(null);
+      setExperience(""); setChallenge(""); setSuggestion("");
+      toast({ title: "Feedback shared with HireNest", tone: "success" });
+    } catch (error) {
+      toast({ title: "Feedback not saved", description: mapSupabaseError(error), tone: "error" });
+    } finally { setSaving(false); }
   }
   return (
     <section className="space-y-4 rounded-lg border border-[var(--border)] p-4">
@@ -146,11 +172,15 @@ export function TrialExtensionRequests({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
+          <Textarea label="What did you use during the trial?" value={experience} onChange={(e) => setExperience(e.target.value)} />
+          <Textarea label="What was the biggest challenge?" value={challenge} onChange={(e) => setChallenge(e.target.value)} />
+          <Textarea label="What should we improve?" value={suggestion} onChange={(e) => setSuggestion(e.target.value)} />
           <Button
             onClick={() => run()}
             loading={saving}
             disabled={
               reason.trim().length < 3 ||
+              experience.trim().length < 3 || challenge.trim().length < 3 || suggestion.trim().length < 3 ||
               q.data?.some((r) => r.status === "pending")
             }
           >
@@ -167,6 +197,25 @@ export function TrialExtensionRequests({
       {!q.isLoading && !q.error && !q.data?.length && (
         <p className="text-[13px]">No extension requests yet.</p>
       )}
+      {!admin && q.data?.map((request) => (
+        <div key={`feedback-${request.id}`} className="rounded-md border border-[var(--border)] p-3 text-[13px] space-y-2">
+          <p className="font-medium">{request.status === 'approved' ? 'Approved extension' : 'Extension request'} · +{request.requested_days} days</p>
+          {request.feedback_experience ? (
+            <div className="space-y-1">
+              <p><strong>Used:</strong> {request.feedback_experience}</p>
+              <p><strong>Challenge:</strong> {request.feedback_challenge}</p>
+              <p><strong>Improve:</strong> {request.feedback_suggestion}</p>
+            </div>
+          ) : feedbackRequestId === request.id ? (
+            <div className="space-y-2">
+              <Textarea label="What did you use during the trial?" value={experience} onChange={(e) => setExperience(e.target.value)} />
+              <Textarea label="What was the biggest challenge?" value={challenge} onChange={(e) => setChallenge(e.target.value)} />
+              <Textarea label="What should we improve?" value={suggestion} onChange={(e) => setSuggestion(e.target.value)} />
+              <Button onClick={saveFeedback} loading={saving} disabled={[experience,challenge,suggestion].some((x)=>x.trim().length<3)}>Send feedback</Button>
+            </div>
+          ) : <Button variant="outline" size="sm" onClick={() => { setFeedbackRequestId(request.id); setExperience(""); setChallenge(""); setSuggestion(""); }}>Share trial feedback</Button>}
+        </div>
+      ))}
       <div className="overflow-x-auto">
         <table>
           <thead>
@@ -193,6 +242,11 @@ export function TrialExtensionRequests({
                 <td>Requested: +{r.requested_days}{r.approved_days != null && <div>Approved: +{r.approved_days}</div>}</td>
                 <td>
                   {r.request_reason}
+                  {admin && r.feedback_experience && <div className="mt-2 space-y-1 border-t border-[var(--border)] pt-2">
+                    <p><strong>Used:</strong> {r.feedback_experience}</p>
+                    <p><strong>Challenge:</strong> {r.feedback_challenge}</p>
+                    <p><strong>Improve:</strong> {r.feedback_suggestion}</p>
+                  </div>}
                   {admin && r.internal_notes && (
                     <p>Internal: {r.internal_notes}</p>
                   )}
@@ -238,6 +292,14 @@ export function TrialExtensionRequests({
             approved duration is added to the existing expiry. 30 days requires Platform/Super Admin approval. An old
             expired trial may remain expired after extension.
           </p>
+          {editing?.feedback_experience && (
+            <div className="rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-[13px] space-y-1">
+              <p className="font-medium">Trial feedback from {editing.org_name}</p>
+              <p><strong>Used:</strong> {editing.feedback_experience}</p>
+              <p><strong>Challenge:</strong> {editing.feedback_challenge}</p>
+              <p><strong>Improve:</strong> {editing.feedback_suggestion}</p>
+            </div>
+          )}
           <Select label="Days to approve" value={approvedDays} onChange={e => setApprovedDays(e.target.value)} options={[14,21,30].map(n=>({value:String(n),label:`${n} days`}))} />
           <Input
             label="Approval / rejection reason"
