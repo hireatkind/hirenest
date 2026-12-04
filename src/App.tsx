@@ -31,6 +31,7 @@ import {
   AdminUsersPage,
 } from './pages/admin/HqDashboardAndGov';
 import { EarlyAccessDashboardPage } from './pages/admin/EarlyAccessDashboardPage';
+import { AiWorkforcePage } from './pages/admin/AiWorkforcePage';
 import { AdminSubscriptionPage } from './pages/admin/AdminSubscriptionPage';
 import { VendorReactivationPage } from './pages/admin/VendorReactivationPage';
 import { VendorReactivationFeedbackPage } from './pages/public/VendorReactivationFeedbackPage';
@@ -227,6 +228,7 @@ function AppRoutes() {
         }
       >
         <Route index element={<CeoDashboardPage />} />
+        <Route path="ai-workforce" element={<AiWorkforcePage />} />
         <Route path="approvals" element={<AdminApprovalsPage />} />
         <Route path="organizations" element={<AdminOrganizationsPage />} />
         <Route path="organizations/:id" element={<AdminOrganizationDetailPage />} />

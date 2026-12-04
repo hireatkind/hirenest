@@ -5754,6 +5754,58 @@ Return JSON array of objects with fields: targetSkill, question.`;
 
   registerStaffRoutes(app, { authenticate: authenticateStaffingCaller, getAdmin: getSupabaseAdmin });
   registerVendorTeamRoutes(app, { authenticate: authenticateStaffingCaller, getAdmin: getSupabaseAdmin });
+  // Internal, read-only AI opportunity briefs. Gemini receives aggregates and
+  // business needs only; no names, emails, resumes or candidate identifiers.
+  app.post('/api/ai-workforce/insights', async (req, res) => {
+    const auth = await authenticateStaffingCaller(req, { strict: true });
+    if (!auth.ok || auth.role !== 'admin') { res.status(403).json({ error: 'Admin access required.' }); return; }
+    const kind = req.body?.kind;
+    if (kind !== 'leads' && kind !== 'revenue') { res.status(400).json({ error: 'Choose leads or revenue.' }); return; }
+    const db = getSupabaseAdmin();
+    const ai = getGenAIClient();
+    if (!db || !ai) { res.status(503).json({ error: 'Database or Gemini is not configured.' }); return; }
+    const rate = checkUserRateLimit(auth.userId);
+    if (!rate.allowed) { res.status(429).json({ error: 'AI request limit reached. Try again later.' }); return; }
+    try {
+      let evidence: unknown;
+      if (kind === 'leads') {
+        const { data, error } = await db.from('early_access_applications')
+          .select('business_type,company_size,business_requirements,current_challenges,status')
+          .in('status', ['submitted', 'under_review', 'approved', 'waitlisted']).limit(50);
+        if (error) throw error;
+        evidence = (data || []).map((row: any) => ({
+          businessType: row.business_type, companySize: row.company_size,
+          needs: scrubPII(String(row.business_requirements || '').slice(0, 300)),
+          challenges: scrubPII(String(row.current_challenges || '').slice(0, 300)), status: row.status,
+        }));
+      } else {
+        const [subscriptions, requirements, submissions] = await Promise.all([
+          db.from('account_subscriptions').select('plan_id,subscription_status').limit(1000),
+          db.from('requirements').select('status,employment_type').limit(1000),
+          db.from('submissions').select('stage').limit(1000),
+        ]);
+        if (subscriptions.error || requirements.error || submissions.error) throw subscriptions.error || requirements.error || submissions.error;
+        const counts = (rows: any[], key: string) => rows.reduce((acc: Record<string, number>, row: any) => {
+          const value = String(row[key] || 'unknown'); acc[value] = (acc[value] || 0) + 1; return acc;
+        }, {});
+        evidence = {
+          accountsByPlan: counts(subscriptions.data || [], 'plan_id'),
+          accountsByStatus: counts(subscriptions.data || [], 'subscription_status'),
+          requirementsByStatus: counts(requirements.data || [], 'status'),
+          submissionsByStage: counts(submissions.data || [], 'stage'),
+        };
+      }
+      const brief = await generateWithFallback(ai, 'gemini-2.5-flash-lite', JSON.stringify(evidence),
+        kind === 'leads'
+          ? 'You are a staffing business analyst. Suggest up to 5 follow-up opportunities grounded only in these existing early-access enquiries. No invented companies, contacts or outreach. Give evidence and a next action for each. If empty, say there are no enquiries.'
+          : 'You are a staffing revenue analyst. Identify up to 5 operational opportunities from these counts only. Do not invent revenue, prices, customers or forecasts. Distinguish observed facts from suggestions. Give evidence and a next action for each.');
+      res.json({ kind, brief, source: 'gemini', generatedAt: new Date().toISOString() });
+    } catch (error) {
+      console.error('[ai-workforce] brief failed:', error instanceof Error ? error.message : String(error));
+      res.status(502).json({ error: 'Could not generate this brief. Try again.' });
+    }
+  });
+
   registerAiInterviewRoutes(app, {
     authenticate: authenticateStaffingCaller,
     getStore: () => {
