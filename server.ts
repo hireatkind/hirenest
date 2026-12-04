@@ -5760,7 +5760,7 @@ Return JSON array of objects with fields: targetSkill, question.`;
     const auth = await authenticateStaffingCaller(req, { strict: true });
     if (!auth.ok || !['admin','recruiter','vendor_admin','vendor_recruiter','client_manager','client_member','candidate'].includes(auth.role)) { res.status(403).json({ error: 'Workspace access required.' }); return; }
     const kind = req.body?.kind;
-    if (kind !== 'revenue' && !(kind === 'leads' && auth.role === 'admin')) { res.status(400).json({ error: 'This insight is not available for your role.' }); return; }
+    if (kind !== 'revenue' && !(kind === 'leads' && ['admin','client_manager','client_member','vendor_admin','vendor_recruiter'].includes(auth.role))) { res.status(400).json({ error: 'This insight is not available for your role.' }); return; }
     const db = getSupabaseAdmin();
     const ai = getGenAIClient();
     if (!db || !ai) { res.status(503).json({ error: 'Database or Gemini is not configured.' }); return; }
@@ -5769,15 +5769,21 @@ Return JSON array of objects with fields: targetSkill, question.`;
     try {
       let evidence: unknown;
       if (kind === 'leads') {
-        const { data, error } = await db.from('early_access_applications')
-          .select('business_type,company_size,business_requirements,current_challenges,status')
-          .in('status', ['submitted', 'under_review', 'approved', 'waitlisted']).limit(50);
-        if (error) throw error;
-        evidence = (data || []).map((row: any) => ({
-          businessType: row.business_type, companySize: row.company_size,
-          needs: scrubPII(String(row.business_requirements || '').slice(0, 300)),
-          challenges: scrubPII(String(row.current_challenges || '').slice(0, 300)), status: row.status,
-        }));
+        if (auth.role === 'admin') {
+          const { data, error } = await db.from('early_access_applications').select('business_type,company_size,business_requirements,current_challenges,status').in('status', ['submitted','under_review','approved','waitlisted']).limit(50);
+          if (error) throw error;
+          evidence = { source: 'platform enquiries', enquiries: (data || []).map((row: any) => ({ businessType: row.business_type, companySize: row.company_size, needs: scrubPII(String(row.business_requirements || '').slice(0,300)), challenges: scrubPII(String(row.current_challenges || '').slice(0,300)), status: row.status })) };
+        } else {
+          let rq = db.from('requirements').select('status,employment_type').eq('client_org_id', auth.orgId).limit(1000);
+          if (auth.role.startsWith('vendor_')) {
+            const shares = await db.from('requirement_vendor_shares').select('requirement_id').eq('vendor_org_id', auth.orgId).is('revoked_at', null);
+            if (shares.error) throw shares.error;
+            rq = db.from('requirements').select('status,employment_type').in('id', shares.data?.map((row: any) => row.requirement_id) || ['00000000-0000-0000-0000-000000000000']).limit(1000);
+          }
+          const { data, error } = await rq;
+          if (error) throw error;
+          evidence = { source: 'your workspace', requirementsByStatus: (data || []).reduce((counts: Record<string,number>, row: any) => { counts[row.status] = (counts[row.status] || 0) + 1; return counts; }, {}), requirementTypes: (data || []).reduce((counts: Record<string,number>, row: any) => { const key = row.employment_type || 'unspecified'; counts[key] = (counts[key] || 0) + 1; return counts; }, {}) };
+        }
       } else {
         let rq = db.from('requirements').select('status,employment_type').limit(1000);
         let sq = db.from('submissions').select('stage').limit(1000);
@@ -5785,8 +5791,9 @@ Return JSON array of objects with fields: targetSkill, question.`;
           // Internal staffing view is platform wide.
         } else if (auth.role.startsWith('vendor_')) {
           sq = db.from('submissions').select('stage').eq('vendor_org_id', auth.orgId).limit(1000);
-          rq = db.from('requirements').select('status,employment_type').in('id',
-            (await db.from('requirement_vendor_shares').select('requirement_id').eq('vendor_org_id', auth.orgId).is('revoked_at', null)).data?.map((x: any) => x.requirement_id) || ['00000000-0000-0000-0000-000000000000']).limit(1000);
+          const shares = await db.from('requirement_vendor_shares').select('requirement_id').eq('vendor_org_id', auth.orgId).is('revoked_at', null);
+          if (shares.error) throw shares.error;
+          rq = db.from('requirements').select('status,employment_type').in('id', shares.data?.map((x: any) => x.requirement_id) || ['00000000-0000-0000-0000-000000000000']).limit(1000);
         } else if (auth.role.startsWith('client_')) {
           rq = db.from('requirements').select('status,employment_type').eq('client_org_id', auth.orgId).limit(1000);
           sq = db.from('submissions').select('stage').in('requirement_id', (await db.from('requirements').select('id').eq('client_org_id', auth.orgId)).data?.map((x: any) => x.id) || ['00000000-0000-0000-0000-000000000000']).limit(1000);
@@ -5809,7 +5816,7 @@ Return JSON array of objects with fields: targetSkill, question.`;
       }
       const brief = await generateWithFallback(ai, 'gemini-2.5-flash-lite', JSON.stringify(evidence),
         kind === 'leads'
-          ? 'You are a staffing business analyst. Suggest up to 5 follow-up opportunities grounded only in these existing early-access enquiries. No invented companies, contacts or outreach. Give evidence and a next action for each. If empty, say there are no enquiries.'
+          ? 'You are a staffing opportunity analyst. Suggest up to 5 useful next actions grounded only in the provided enquiries or workspace requirements. Never invent companies, contacts, pipeline facts or outreach. Label observation and suggested action separately. If data is empty, say so.'
           : 'You are a staffing revenue analyst. Identify up to 5 operational opportunities from these counts only. Do not invent revenue, prices, customers or forecasts. Distinguish observed facts from suggestions. Give evidence and a next action for each.');
       res.json({ kind, brief, source: 'gemini', generatedAt: new Date().toISOString() });
     } catch (error) {

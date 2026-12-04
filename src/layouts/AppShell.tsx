@@ -294,7 +294,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         title: 'Pipeline',
         items: [
           { label: 'Dashboard', to: `${basePrefix}`, icon: LayoutDashboard },
-          ...(role === 'admin' ? [{ label: 'AI workforce', to: '/admin/ai-workforce' }] : []),
+          { label: 'AI workforce', to: `${basePrefix}/ai-workforce` },
           { label: 'Requirements', to: `${basePrefix}/requirements`, icon: Briefcase },
           { label: 'Candidates', to: `${basePrefix}/candidates`, icon: Users },
           { label: 'Submissions', to: `${basePrefix}/submissions`, icon: GitPullRequest },
