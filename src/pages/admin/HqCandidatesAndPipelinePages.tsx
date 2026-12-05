@@ -51,6 +51,7 @@ import {
   fetchCandidateById,
   fetchCandidateContacts,
   downloadResumeFile,
+  fetchCandidateResumeFiles,
   fetchMatchesForCandidate,
   overrideMatchScore,
   updateCandidateProfile,
@@ -469,6 +470,16 @@ export const HqCandidateDetailPage: React.FC = () => {
     enabled: Boolean(id),
   });
 
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [selectedResumePath, setSelectedResumePath] = useState('');
+  const { data: resumeFiles = [], isLoading: resumesLoading, error: resumesError } = useQuery({
+    queryKey: ['candidate_resume_files', id, cand?.resume_path],
+    queryFn: () => fetchCandidateResumeFiles(id!, cand?.resume_path),
+    enabled: Boolean(id && cand),
+  });
+  const activeResume = resumeFiles.find((file) => file.storage_path === selectedResumePath)
+    || resumeFiles.find((file) => file.storage_path === cand?.resume_path) || resumeFiles[0];
+
   const { data: matchesData } = useQuery({
     queryKey: ['candidate_matches', id, matchesPage],
     queryFn: () => fetchMatchesForCandidate({ candidateId: id!, page: matchesPage }),
@@ -489,23 +500,37 @@ export const HqCandidateDetailPage: React.FC = () => {
     enabled: Boolean(id && isAdmin),
   });
 
-  const handleOpenResume = async () => {
-    if (!cand?.resume_path) return;
+  const handleOpenResume = async (download = false) => {
+    if (!activeResume || resumeBusy) return;
+    setResumeBusy(true);
     try {
-      const file = await downloadResumeFile(cand.resume_path);
+      const file = await downloadResumeFile(activeResume.storage_path);
+      if (download) {
+        const url = URL.createObjectURL(file);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = activeResume.file_name || 'resume';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        return;
+      }
       const isPdf = await file.slice(0, 5).text() === '%PDF-';
       const previewFile = isPdf ? new Blob([file], { type: 'application/pdf' }) : file;
       setResumePreview({
         url: URL.createObjectURL(previewFile),
-        fileName: cand.resume_path.split('/').pop() || 'resume',
+        fileName: activeResume.file_name || 'resume',
         isPdf,
       });
     } catch (err) {
       toast({
-        title: 'Could not open resume',
+        title: download ? 'Could not download resume' : 'Could not open resume',
         description: mapSupabaseError(err),
         tone: 'error',
       });
+    } finally {
+      setResumeBusy(false);
     }
   };
 
@@ -631,6 +656,7 @@ export const HqCandidateDetailPage: React.FC = () => {
       await uploadCandidateResume(cand.id, file, hash);
       toast({ title: 'Resume uploaded', tone: 'success' });
       queryClient.invalidateQueries({ queryKey: ['candidate_detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['candidate_resume_files', id] });
     } catch (uploadErr) {
       toast({
         title: 'Resume upload failed',
@@ -682,11 +708,14 @@ export const HqCandidateDetailPage: React.FC = () => {
         } yrs experience`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {cand.resume_path && (
-              <Button size="sm" variant="outline" onClick={handleOpenResume}>
+            {activeResume && (<>
+              <Button size="sm" variant="outline" disabled={resumeBusy} onClick={() => handleOpenResume()}>
                 View resume
               </Button>
-            )}
+              <Button size="sm" disabled={resumeBusy} onClick={() => handleOpenResume(true)}>
+                {resumeBusy ? 'Loading resume…' : 'Download resume'}
+              </Button>
+            </>)}
             <label className="inline-flex items-center gap-1.5 h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] leading-[16px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
               <Upload strokeWidth={1.5} className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
               <span>{cand.resume_path ? 'Replace resume' : 'Upload resume'}</span>
@@ -716,6 +745,23 @@ export const HqCandidateDetailPage: React.FC = () => {
         }
       />
 
+      <section className="rounded-lg border border-[var(--border)] p-4 space-y-2">
+        <h2 className="font-semibold">Resume files</h2>
+        {resumesLoading ? <p>Loading resume files…</p> : resumesError ? (
+          <p role="alert">Could not load resume files. {mapSupabaseError(resumesError)}</p>
+        ) : !activeResume ? (
+          <p>No uploaded resume is linked to this candidate. Use Upload resume to attach the original file.</p>
+        ) : <>
+          <label className="block text-sm" htmlFor="candidate-resume-version">Resume version</label>
+          <select id="candidate-resume-version" className="w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--bg)] p-2 text-sm"
+            value={activeResume.storage_path} onChange={(event) => setSelectedResumePath(event.target.value)}>
+            {resumeFiles.map((file) => <option key={file.id} value={file.storage_path}>
+              {file.file_name} · {file.review_status}{file.created_at ? ` · ${new Date(file.created_at).toLocaleDateString()}` : ''}
+            </option>)}
+          </select>
+          <p className="text-sm text-[var(--text-secondary)]">Downloading a pending resume does not approve it or change the candidate’s matching score.</p>
+        </>}
+      </section>
       <CandidateEmploymentPanel candidateId={cand.id} />
 
       {/* Two columns at 1200px: main (~760px) + right rail (320px) */}

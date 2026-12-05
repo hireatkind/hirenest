@@ -376,6 +376,22 @@ export async function downloadResumeFile(resumePath: string): Promise<Blob> {
   return data;
 }
 
+// Read registered resume versions without promoting pending evidence to the
+// accepted profile. All reads retain the caller's existing RLS permissions.
+export async function fetchCandidateResumeFiles(candidateId: string, acceptedPath?: string | null) {
+  const { data, error } = await supabase.from('candidate_evidence_documents')
+    .select('id,file_name,storage_path,review_status,created_at,version_number')
+    .eq('candidate_id', candidateId).eq('document_kind', 'resume')
+    .order('created_at', { ascending: false });
+  if (error && !acceptedPath) throw error;
+  const files = (data || []).filter((row) => Boolean(row.storage_path));
+  if (acceptedPath && !files.some((row) => row.storage_path === acceptedPath)) {
+    files.unshift({ id: 'accepted', file_name: acceptedPath.split('/').pop() || 'resume',
+      storage_path: acceptedPath, review_status: 'accepted', created_at: '', version_number: 0 });
+  }
+  return files;
+}
+
 // Two-way deterministic matching queries (candidate_matches) enriched with JD + Resume skill fine-tuning
 export async function fetchMatchesForRequirement(params: {
   requirementId: string;
