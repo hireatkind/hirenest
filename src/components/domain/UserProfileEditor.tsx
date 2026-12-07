@@ -1,3 +1,4 @@
+import {useNavigate} from 'react-router-dom';
 import React, { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthProvider";
@@ -7,6 +8,7 @@ import { useToast } from "../ui/Toast";
 export function UserProfileEditor() {
   const { profile, refreshProfile } = useAuth();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { toast } = useToast();
   const internal = profile?.role === "admin" || profile?.role === "recruiter";
   const [open, setOpen] = useState(false);
@@ -85,6 +87,7 @@ export function UserProfileEditor() {
                 onChange={(e) => setValue({ ...value, [k]: e.target.value })}
               />
             ))}
+          {profile?.role?.startsWith('vendor_') && <Button type="button" variant="outline" onClick={()=>{setOpen(false);navigate('/vendor/vendor-capabilities');}}>Requirement preferences (IT / Non-IT, FTE / C2C / C2H)</Button>}
           <Button type="submit" loading={saving}>
             Save profile
           </Button>

@@ -42,7 +42,7 @@ export function OnboardingCompletion() {
      const {error}=await supabase.rpc('complete_my_onboarding',{p_details:{...details,full_name:name}});
      if(error) throw error;
      await refreshProfile();await qc.invalidateQueries();setOpen(false);
-     toast({title:'Onboarding details updated',tone:'success'});
+     toast({title:'Onboarding details updated',description:info.kind==='vendor'?'Sector and engagement changes are sent for internal approval. Review My requirement preferences for the approved selections.':undefined,tone:'success'});
    } catch(error) {toast({title:'Could not complete your details',description:error instanceof Error ? error.message : String(error),tone:'error'});}
    finally {setSaving(false);}
  }

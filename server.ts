@@ -2040,6 +2040,26 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
   // ==========================================================================
   // UPDATE 1, 2 & GOVERNANCE: Mapping, Duplicate Prevention & Soft-Delete APIs
   // ==========================================================================
+  // Vendor requirement APIs must not bypass database sharing/capability RLS.
+  app.use('/api/requirements', async (req,res,next) => {
+    const auth=await authenticateStaffingCaller(req,{strict:true});
+    if(!auth.ok){res.status(auth.status).json({error:auth.message});return;}
+    if(!auth.role.startsWith('vendor_')){next();return;}
+    if(req.method==='GET'&&req.path==='/governance-state'){
+      res.json({deletedRequirements:{},fingerprints:{},duplicateGroups:[],auditTrail:[]});return;
+    }
+    if(req.method==='GET'&&req.path==='/catalog'){next();return;}
+    if(req.method==='POST'&&req.path==='/acknowledge'){
+      if(req.body?.vendorOrgId!==auth.orgId){res.status(403).json({error:'Vendor organisation access denied.'});return;}
+      const token=req.headers.authorization!.slice('Bearer '.length).trim();
+      const caller=createClient(process.env.VITE_SUPABASE_URL!,process.env.VITE_SUPABASE_ANON_KEY!,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false}});
+      const {data,error}=await caller.from('requirements').select('id').eq('id',String(req.body?.requirementId||'')).maybeSingle();
+      if(error||!data){res.status(403).json({error:'Requirement is not shared with your agency or does not match its approved capabilities.'});return;}
+      next();return;
+    }
+    res.status(403).json({error:'Vendor access to this requirement operation is denied.'});
+  });
+
   app.post('/api/requirements/mapping', (req, res) => {
     const {
       requirementId,
@@ -2501,52 +2521,19 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     });
   });
 
-  app.get('/api/requirements/catalog', (req, res) => {
-    const vendorOrgId = typeof req.query.vendorOrgId === 'string' ? req.query.vendorOrgId : '';
-    const allItems = Object.values(enterpriseStore.publishedRequirements)
-      .filter((r) => {
-        if (!r || typeof r.id !== 'string') return false;
-        if (enterpriseStore.deletedRequirements[r.id]?.isDeleted) return false;
-        if (isRequirementSoftDeleted(r as never)) return false;
-        return true;
-      })
-      .sort((a, b) =>
-        String(b.created_at || '').localeCompare(String(a.created_at || ''))
-      );
-
-    const resolvedVendorId = vendorOrgId || 'vendor_agency_default';
-    const shares = allItems.map((r) => {
-      const reqId = String(r.id);
-      const createdAt = typeof r.created_at === 'string' ? r.created_at : new Date().toISOString();
-      const slaHours = typeof r.submission_sla_hours === 'number' ? r.submission_sla_hours : 48;
-      const dueAt = new Date(Date.parse(createdAt) + slaHours * 3600_000).toISOString();
-      const ackKey = `${reqId}:${vendorOrgId || 'default_vendor'}`;
-      const fallbackAck = enterpriseStore.vendorAcknowledgements[`${reqId}:default_vendor`];
-      return {
-        id: `share_${reqId}_${resolvedVendorId}`,
-        requirement_id: reqId,
-        vendor_org_id: resolvedVendorId,
-        shared_by: null,
-        shared_at: createdAt,
-        sla_hours: slaHours,
-        due_at: dueAt,
-        acknowledged_at:
-          enterpriseStore.vendorAcknowledgements[ackKey] || fallbackAck || null,
-        acknowledged_by: null,
-        revoked_at: null,
-        organizations: {
-          id: resolvedVendorId,
-          name: 'Approved Vendor Agency',
-          sla_tier: 'standard',
-        },
-        requirements: r,
-      };
-    });
-
-    res.json({
-      requirements: allItems,
-      shares,
-    });
+  // The catalogue must obey the same tenant, sharing and capability RLS as
+  // direct reads. Never manufacture shares or accept a vendor ID as authority.
+  app.get('/api/requirements/catalog', async (req, res) => {
+    const auth = await authenticateStaffingCaller(req, {strict:true});
+    if (!auth.ok) { res.status(auth.status).json({error:auth.message}); return; }
+    const token = req.headers.authorization!.slice('Bearer '.length).trim();
+    const caller = createClient(process.env.VITE_SUPABASE_URL!,process.env.VITE_SUPABASE_ANON_KEY!,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false}});
+    const result = await caller.from('requirements').select('*, organizations:client_org_id(id,name)').order('created_at',{ascending:false}).limit(1000);
+    if (result.error) { res.status(503).json({error:'Could not load authorised requirements.'}); return; }
+    const requirements = (result.data || []).filter((r:any)=>!isRequirementSoftDeleted(r));
+    const shares = requirements.length ? await caller.from('requirement_vendor_shares').select('*').in('requirement_id',requirements.map((r:any)=>r.id)).is('revoked_at',null) : {data:[],error:null};
+    if (shares.error) { res.status(503).json({error:'Could not load requirement shares.'}); return; }
+    res.json({requirements,shares:(shares.data || []).map((share:any)=>({...share,requirements:requirements.find((r:any)=>r.id===share.requirement_id)}))});
   });
 
   app.post('/api/requirements/acknowledge', async (req, res) => {

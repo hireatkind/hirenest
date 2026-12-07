@@ -295,6 +295,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         items: [
           { label: 'Dashboard', to: `${basePrefix}`, icon: LayoutDashboard },
           { label: 'AI workforce', to: `${basePrefix}/ai-workforce` },
+          { label: 'Vendor requirement access', to: `${basePrefix}/vendor-capabilities` },
           { label: 'Requirements', to: `${basePrefix}/requirements`, icon: Briefcase },
           { label: 'Candidates', to: `${basePrefix}/candidates`, icon: Users },
           { label: 'Submissions', to: `${basePrefix}/submissions`, icon: GitPullRequest },
@@ -400,6 +401,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           items: [
             { label: 'Dashboard', to: '/vendor', icon: LayoutDashboard },
             { label: 'AI workforce', to: '/vendor/ai-workforce' },
+            { label: 'My requirement preferences', to: '/vendor/vendor-capabilities' },
             { label: 'Open requirements', to: '/vendor/requirements', icon: Briefcase },
             { label: 'Candidates', to: '/vendor/candidates', icon: Users },
             { label: 'Match requirements', to: '/vendor/matches', icon: Sparkles },
@@ -928,6 +930,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <main className="flex-1 py-6 px-4 sm:px-8 max-w-[1720px] w-full mx-auto space-y-6">
           <ErrorBoundary scope="workspace content">
             <OnboardingCompletion />
+            {(role === 'vendor_admin' || role === 'vendor_recruiter') && <section className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 text-sm">
+              <p className="font-semibold">Review your requirement preferences</p>
+              <p className="mt-1">Your agency sees requirements matching its approved IT / Non-IT sectors and FTE / C2C / C2H models.</p>
+              <Link className="mt-2 inline-block font-medium underline" to="/vendor/vendor-capabilities">View preferences or request changes</Link>
+            </section>}
             {children}
           </ErrorBoundary>
         </main>

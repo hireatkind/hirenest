@@ -184,17 +184,17 @@ export function OnboardingFields({
           </div>
           {kind === "vendor" && (
             <>
-              {checks("staffing_capabilities", "Staffing capabilities", [
+              {checks("staffing_capabilities", "Requirement sectors (select one or both)", [
                 "IT",
                 "Non-IT",
               ])}
-              {checks("engagement_models", "Engagement models supported", [
+              {checks("engagement_models", "Engagement models (select one or more)", [
                 "FTE",
                 "C2C",
                 "C2H",
               ])}
               <p className="text-[12px] text-[var(--text-secondary)]">
-                The primary contact is the authorised organisation
+                These selections determine which requirements your agency can access. Contact HireNest to request changes after approval. The primary contact is the authorised organisation
                 representative. HQ assigns agency administrator access after
                 verification.
               </p>

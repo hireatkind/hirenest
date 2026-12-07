@@ -1,3 +1,4 @@
+import { VendorCapabilitiesPage } from './pages/shared/VendorCapabilitiesPage';
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useParams, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -229,6 +230,7 @@ function AppRoutes() {
       >
         <Route index element={<CeoDashboardPage />} />
         <Route path="ai-workforce" element={<AiWorkforcePage />} />
+        <Route path="vendor-capabilities" element={<VendorCapabilitiesPage />} />
         <Route path="approvals" element={<AdminApprovalsPage />} />
         <Route path="organizations" element={<AdminOrganizationsPage />} />
         <Route path="organizations/:id" element={<AdminOrganizationDetailPage />} />
@@ -273,6 +275,7 @@ function AppRoutes() {
         }
       >
         <Route path="ai-workforce" element={<AiWorkforcePage />} />
+        <Route path="vendor-capabilities" element={<VendorCapabilitiesPage />} />
         <Route path="my-access" element={<MyAccessPage />} />
         <Route index element={<RecruiterHome />} />
         <Route path="requirements" element={<HqRequirementsListPage />} />
@@ -331,6 +334,7 @@ function AppRoutes() {
       >
         <Route index element={<VendorDashboardPage />} />
         <Route path="ai-workforce" element={<AiWorkforcePage />} />
+        <Route path="vendor-capabilities" element={<VendorCapabilitiesPage />} />
         <Route path="requirements" element={<VendorRequirementsPage />} />
         <Route path="requirements/:id" element={<VendorRequirementDetailPage />} />
         <Route path="candidates" element={<VendorCandidatePoolPage />} />

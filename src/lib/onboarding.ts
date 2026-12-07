@@ -132,7 +132,7 @@ export function validateOnboarding(
       throw new Error("Company website must start with https:// or http://.");
     if (
       kind === "vendor" &&
-      (!d.staffing_capabilities.length || !d.engagement_models.length)
+      (!d.staffing_capabilities.length || !d.engagement_models.length || d.staffing_capabilities.some((v)=>!['IT','Non-IT'].includes(v)) || d.engagement_models.some((v)=>!['FTE','C2C','C2H'].includes(v)))
     )
       throw new Error(
         "Select staffing capabilities and supported engagement models.",
