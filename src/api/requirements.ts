@@ -1576,3 +1576,9 @@ export async function acknowledgeRequirement(params: {
   if (error && !params.vendorOrgId) throw error;
 }
 
+
+/** Publishes only the authenticated client manager's own approved organisation requirement. */
+export async function publishClientRequirement(requirementId: string): Promise<void> {
+  const {error} = await supabase.rpc('publish_client_requirement', {p_requirement_id:requirementId});
+  if (error) throw new Error(`Requirement saved, but publication failed: ${error.message}. An admin may need to run SQL repair 49; then use Publish requirement.`);
+}

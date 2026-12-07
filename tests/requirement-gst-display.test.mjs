@@ -22,3 +22,11 @@ test('editing unrelated requirement metadata preserves both tax selections',()=>
  const updated=parseRequirementMeta(encodeRequirementMetaToCurrency({...meta,...extrasFromMeta(meta)}));
  assert.equal(updated.budgetTax,'exclusive'); assert.equal(updated.commercial,commercial);
 });
+test('status ribbon distinguishes drafts, pending approval and real closures',async()=>{
+ const {RequirementRibbon}=await import('../src/components/domain/RequirementRibbon.tsx');
+ for (const [status,label] of [['draft','Draft'],['pending_approval','Pending approval'],['closed','Closed'],['filled','Filled']]) {
+   const html=renderToStaticMarkup(React.createElement(RequirementRibbon,{requirement:{title:'Data Engineer',status}}));
+   assert.match(html,new RegExp(`>${label}<`));
+   if(status==='draft'||status==='pending_approval') assert.doesNotMatch(html,/>Closed</);
+ }
+});

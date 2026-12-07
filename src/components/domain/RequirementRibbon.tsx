@@ -91,7 +91,11 @@ export function RequirementRibbon({ requirement, className = '' }: Props) {
             ? '● Active'
             : requirement.status === 'on_hold'
               ? 'On Hold'
-              : 'Closed'}
+              : requirement.status === 'closed' ? 'Closed'
+                : requirement.status === 'filled' ? 'Filled'
+                : requirement.status === 'draft' ? 'Draft'
+                : requirement.status === 'pending_approval' ? 'Pending approval'
+                : requirement.status.replace(/_/g, ' ')}
         </span>
       )}
       {profiles.map((profile) => (

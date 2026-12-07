@@ -27,6 +27,7 @@ import {
   upsertRequirementFinancials,
   upsertRequirementMargins,
   publishAndShareRequirementWithAllVendors,
+  publishClientRequirement,
   ensureUnmappedClientOrg,
 } from '../../api/requirements';
 import { suggestSkillsFromJd, improveJdWording } from '../../api/ai';
@@ -655,6 +656,10 @@ export const RequirementFormModal: React.FC<{
         });
       }
       savedRequirementRef.current = savedReq;
+      if (!isHq && !initialRequirement) {
+        await publishClientRequirement(savedReq.id);
+        savedReq = {...savedReq, status: 'open'};
+      }
 
       if (isHq && publishForVendors) {
         savedReq = { ...savedReq, status: 'open' };
@@ -666,7 +671,7 @@ export const RequirementFormModal: React.FC<{
       }
 
       // Fire-and-forget financials/margins — non-blocking, don't delay the form close
-      void upsertRequirementFinancials({
+      if (isHq) void upsertRequirementFinancials({
         requirement_id: savedReq.id,
         actual_client_budget: parsedInternalBudgetNum,
         notes: financialNotesInput.trim() || null,
@@ -1596,6 +1601,7 @@ export const RequirementFormModal: React.FC<{
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            {isHq && (
             <Input
               label={`Internal client budget (${budgetUnit})`}
               type="number"
@@ -1610,10 +1616,11 @@ export const RequirementFormModal: React.FC<{
               }}
               hint={
                 parsedInternalBudgetNum !== null
-                  ? `Internal cap: ₹${parsedInternalBudgetNum} ${budgetUnit} (${BUDGET_UNIT_METADATA[budgetUnit].fullLabel}) · Private to Client & HQ`
-                  : 'Private ceiling visible only to Client & HireNest HQ (never shared with vendors)'
+                  ? `Internal cap: ₹${parsedInternalBudgetNum} ${budgetUnit} (${BUDGET_UNIT_METADATA[budgetUnit].fullLabel}) · Private to HireNest HQ`
+                  : 'Private ceiling visible only to HireNest HQ'
               }
             />
+            )}
             <Input
               label="Payment terms & financial notes (visible to vendors)"
               placeholder="e.g. Net 30days, Net 45days, Net 60days..."

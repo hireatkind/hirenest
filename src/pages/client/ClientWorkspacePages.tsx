@@ -49,7 +49,7 @@ import {
 import {
   fetchRequirements,
   fetchRequirementById,
-  fetchRequirementFinancials,
+  publishClientRequirement,
   setRequirementStatus,
   softDeleteRequirement,
   consolidateDuplicateRequirements,
@@ -473,7 +473,7 @@ export const ClientRequirementsPage: React.FC = () => {
     <div className="space-y-4">
       <PageHeader
         title="Requirements"
-        description="Author job specifications, manage internal budgets, and submit requisitions to HireNest HQ."
+        description="Create requirements, set sourcing budgets, and publish them to vendors."
         actions={
           isManager ? (
             <div className="flex items-center gap-2">
@@ -830,11 +830,7 @@ export const ClientRequirementDetailPage: React.FC = () => {
     enabled: Boolean(id),
   });
 
-  const { data: financials } = useQuery({
-    queryKey: ['requirement_financials', id],
-    queryFn: () => fetchRequirementFinancials(id!),
-    enabled: Boolean(id && req),
-  });
+
 
   if (isLoading) return <TableSkeleton rows={4} cols={4} />;
   if (!req) {
@@ -851,10 +847,10 @@ export const ClientRequirementDetailPage: React.FC = () => {
   const allowedActions: Array<{ to: RequirementStatus; label: string }> = [];
   if (isManager) {
     if (req.status === 'draft') {
-      allowedActions.push({ to: 'pending_approval', label: 'Submit for approval' });
+      allowedActions.push({ to: 'open', label: 'Publish requirement' });
       if (req.employment_type !== 'full_time') allowedActions.push({ to: 'closed', label: 'Close' });
     } else if (req.status === 'pending_approval') {
-      allowedActions.push({ to: 'draft', label: 'Withdraw to draft' });
+      allowedActions.push({ to: 'open', label: 'Publish requirement' });
     } else if (req.status === 'open') {
       allowedActions.push({ to: 'on_hold', label: 'Put on hold' });
       if (req.employment_type !== 'full_time') allowedActions.push({ to: 'closed', label: 'Close' });
@@ -868,7 +864,8 @@ export const ClientRequirementDetailPage: React.FC = () => {
     if (!targetStatus) return;
     setStatusSaving(true);
     try {
-      await setRequirementStatus({
+      if (targetStatus === 'open' && ['draft','pending_approval'].includes(req.status)) await publishClientRequirement(req.id);
+      else await setRequirementStatus({
         p_requirement_id: req.id,
         p_status: targetStatus,
         p_reason: statusReason.trim() || undefined,
@@ -959,15 +956,15 @@ export const ClientRequirementDetailPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
-                      Budget &amp; internal financial governance
+                      Requirement budget
                     </h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
-                      Vendor-visible budget vs. private internal client budget and financial notes.
+                      Budget available for vendor sourcing.
                     </p>
                   </div>
                   {isManager && (
                     <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
-                      Edit budget &amp; notes
+                      Edit budget
                     </Button>
                   )}
                 </div>
@@ -987,26 +984,7 @@ export const ClientRequirementDetailPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-3">
-                    <div className="text-[12px] font-medium uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
-                      Internal client budget
-                    </div>
-                    <div className="mt-1 font-mono tabular-nums text-[15px] font-semibold text-[var(--text-primary)]">
-                      {formatFinancialAmount(financials?.actual_client_budget, req)}
-                    </div>
-                    <div className="text-[12px] text-[var(--text-secondary)]">
-                      Private (Client + HQ only)
-                    </div>
-                  </div>
 
-                  <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-3">
-                    <div className="text-[12px] font-medium uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
-                      Internal financial notes
-                    </div>
-                    <div className="mt-1 text-[13px] text-[var(--text-primary)] break-words">
-                      {financials?.notes || '-'}
-                    </div>
-                  </div>
                 </div>
               </div>
             </div>
@@ -1037,18 +1015,6 @@ export const ClientRequirementDetailPage: React.FC = () => {
               </dd>
             </div>
             <div className="py-2 flex justify-between gap-2">
-              <dt className="text-[12px] text-[var(--text-secondary)]">Internal budget</dt>
-              <dd className="font-mono tabular-nums font-medium text-[var(--text-primary)]">
-                {formatFinancialAmount(financials?.actual_client_budget, req)}
-              </dd>
-            </div>
-            <div className="py-2 flex justify-between gap-2">
-              <dt className="text-[12px] text-[var(--text-secondary)]">Financial notes</dt>
-              <dd className="text-right text-[var(--text-primary)] max-w-[180px] break-words">
-                {financials?.notes || '-'}
-              </dd>
-            </div>
-            <div className="py-2 flex justify-between gap-2">
               <dt className="text-[12px] text-[var(--text-secondary)]">Submission SLA</dt>
               <dd className="font-mono tabular-nums text-[var(--text-primary)]">
                 {req.submission_sla_hours}h
@@ -1076,7 +1042,6 @@ export const ClientRequirementDetailPage: React.FC = () => {
           role={profile?.role || 'client_manager'}
           userOrgId={profile?.org_id || null}
           initialRequirement={req}
-          initialFinancials={financials}
         />
       )}
 
