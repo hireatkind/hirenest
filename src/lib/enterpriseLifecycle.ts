@@ -18,6 +18,8 @@ export interface RequirementSoftDeleteMeta {
 export type RequirementProfileType = 'bench' | 'market' | 'both';
 
 export interface RequirementExtendedMeta {
+  commercial?: string | null;
+  budgetTax?: 'inclusive' | 'exclusive' | null;
   baseCurrency: string;
   budgetUnit: BudgetUnit | null; // null for legacy records that predate LPA/LPM
   budgetMode: BudgetMode;
@@ -50,6 +52,8 @@ export interface RequirementExtendedMeta {
 }
 
 export interface RequirementExtras {
+  commercial?: string | null;
+  budgetTax?: 'inclusive' | 'exclusive' | null;
   goodToHaveSkills?: string[];
   category?: 'it' | 'non_it' | null;
   hourlyRate?: number | null;
@@ -69,6 +73,8 @@ export interface RequirementExtras {
 
 export function extrasFromMeta(meta: RequirementExtendedMeta): RequirementExtras {
   return {
+    commercial: meta.commercial ?? null,
+    budgetTax: meta.budgetTax ?? null,
     goodToHaveSkills: meta.goodToHaveSkills,
     category: meta.category ?? null,
     hourlyRate: meta.hourlyRate ?? null,
@@ -489,6 +495,8 @@ export function encodeRequirementMetaToCurrency(params: {
   const mapOrg = params.isClientMapped && params.mappedClientOrgId ? params.mappedClientOrgId : '';
 
   let encoded = `${base}|unit=${unit}|mode=${mode}|min=${minStr}|max=${maxStr}|map=${mapFlag}:${mapOrg}`;
+  if (params.commercial) encoded += `|commercial=${encodeURIComponent(params.commercial)}`;
+  if (params.budgetTax) encoded += `|budgettax=${params.budgetTax}`;
   if (params.category === 'it' || params.category === 'non_it') encoded += `|cat=${params.category}`;
   if (params.profileType === 'bench' || params.profileType === 'market' || params.profileType === 'both') encoded += `|pt=${params.profileType}`;
   if (params.hourlyRate !== null && params.hourlyRate !== undefined && Number.isFinite(params.hourlyRate)) {
@@ -764,7 +772,11 @@ export function parseRequirementMeta(
     }
   }
 
+  let commercial: string | null = null;
+  try { commercial = kv.commercial ? decodeURIComponent(kv.commercial) : null; } catch { /* Legacy malformed metadata */ }
   const result: RequirementExtendedMeta = {
+    commercial,
+    budgetTax: kv.budgettax === 'inclusive' || kv.budgettax === 'exclusive' ? kv.budgettax : null,
     baseCurrency,
     budgetUnit,
     budgetMode,

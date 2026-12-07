@@ -1,3 +1,4 @@
+import { readCommercial, splitCharge, validateCommercial, type VendorCommercial } from '../../lib/vendorCommercials';
 import React, { useState, useEffect, useRef } from 'react';
 import { ShieldCheck, X, Plus, ChevronDown, Check } from 'lucide-react';
 import { classifyRequirement } from '../../lib/requirementCategory';
@@ -109,6 +110,8 @@ export const RequirementFormModal: React.FC<{
   const isAdmin = role === 'admin';
 
   const initialMeta = parseRequirementMeta(initialRequirement);
+  const [commercial, setCommercial] = useState<VendorCommercial | null>(() => readCommercial(initialMeta.commercial));
+  const [budgetTax, setBudgetTax] = useState<'inclusive' | 'exclusive' | ''>(initialMeta.budgetTax || '');
 
   // Controlled state for all requirement fields (ensuring every input/textarea/select accepts typing reliably)
   const [clientOrgId, setClientOrgId] = useState<string>(
@@ -316,6 +319,8 @@ export const RequirementFormModal: React.FC<{
     setLocation(initialRequirement?.location || '');
     setWorkMode(initialRequirement?.work_mode || 'hybrid');
     setEmploymentType(initialRequirement?.employment_type || 'full_time');
+    setCommercial(readCommercial(parsed.commercial));
+    setBudgetTax(parsed.budgetTax || '');
     setVendorChargePct(
       initialRequirement?.vendor_charge_pct != null ? String(initialRequirement.vendor_charge_pct) : ''
     );
@@ -578,7 +583,10 @@ export const RequirementFormModal: React.FC<{
       const vendorVisibleNumeric =
         parsedMaxNum !== null ? parsedMaxNum : parsedMinNum !== null ? parsedMinNum : null;
 
+      if (commercial) validateCommercial(commercial);
       const encodedCurrency = encodeRequirementMetaToCurrency({
+        commercial: commercial ? JSON.stringify(commercial) : null,
+        budgetTax: budgetTax || null,
         baseCurrency: values.currency,
         budgetUnit,
         budgetMode,
@@ -626,7 +634,7 @@ export const RequirementFormModal: React.FC<{
           vendor_visible_budget: vendorVisibleNumeric,
           currency: encodedCurrency,
           submission_sla_hours: values.submission_sla_hours,
-          vendor_charge_pct: values.employment_type === 'full_time' && vendorChargePct !== '' ? Number(vendorChargePct) : null,
+          vendor_charge_pct: commercial ? null : (values.employment_type === 'full_time' && vendorChargePct !== '' ? Number(vendorChargePct) : null),
         });
       } else {
         savedReq = await createRequirement({
@@ -643,7 +651,7 @@ export const RequirementFormModal: React.FC<{
           vendor_visible_budget: vendorVisibleNumeric,
           currency: encodedCurrency,
           submission_sla_hours: values.submission_sla_hours,
-          vendor_charge_pct: values.employment_type === 'full_time' && vendorChargePct !== '' ? Number(vendorChargePct) : null,
+          vendor_charge_pct: commercial ? null : (values.employment_type === 'full_time' && vendorChargePct !== '' ? Number(vendorChargePct) : null),
         });
       }
       savedRequirementRef.current = savedReq;
@@ -664,7 +672,7 @@ export const RequirementFormModal: React.FC<{
         notes: financialNotesInput.trim() || null,
       });
 
-      if (isAdmin) {
+      if (isAdmin && !commercial) {
         const marginNum =
           platformMarginInput.trim() !== '' && !Number.isNaN(Number(platformMarginInput))
             ? Number(platformMarginInput)
@@ -1411,69 +1419,22 @@ export const RequirementFormModal: React.FC<{
             hint="Client travel or in-office attendance rules."
           />
         </div>
-        {/* Vendor Placement Fee & Commercial Margins — only for FTE requirements */}
-        {employmentType === 'full_time' && (
-          <div className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                FTE Placement Fee &amp; Margins
-              </span>
-              <span className="text-[11px] text-[var(--text-secondary)]">
-                50% Vendor share · 50% HireNest Platform margin
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Input
-                label="Total client fee (% of CTC)"
-                type="number"
-                min={0}
-                max={100}
-                step={0.5}
-                placeholder="e.g. 4"
-                value={totalClientFeePct}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setTotalClientFeePct(val);
-                  if (val.trim() !== '' && !Number.isNaN(Number(val))) {
-                    const half = (Number(val) / 2).toFixed(2).replace(/\.00$/, '');
-                    setVendorChargePct(half);
-                    setPlatformMarginInput(half);
-                    setMarginTypeInput('percentage');
-                    marginsTouchedRef.current = true;
-                  }
-                }}
-                hint="Total agreed client placement fee (e.g. 4%). Calculates 50/50 split."
-              />
-              <Input
-                label="Vendor service fee (% of CTC)"
-                type="number"
-                min={0}
-                max={100}
-                step={0.5}
-                placeholder="e.g. 2"
-                value={vendorChargePct}
-                onChange={(e) => setVendorChargePct(e.target.value)}
-                hint="Vendor share (shown in vendor workspace as Vendor service fee)."
-              />
-              <Input
-                label="HireNest Platform margin (% of CTC)"
-                type="number"
-                min={0}
-                max={100}
-                step={0.5}
-                placeholder="e.g. 2"
-                value={platformMarginInput}
-                onChange={(e) => {
-                  marginsTouchedRef.current = true;
-                  setPlatformMarginInput(e.target.value);
-                  setMarginTypeInput('percentage');
-                }}
-                hint="HireNest internal margin on candidate CTC upon successful hire."
-              />
-            </div>
+        <section className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-3">
+          <h3 className="font-semibold">Vendor service charges</h3>
+          <p className="text-sm text-[var(--text-secondary)]">The agreed service charge is split equally between the vendor and HireNest. GST is separate from distributable revenue.</p>
+          {!commercial && initialRequirement?.vendor_charge_pct != null && <p className="text-sm">Existing vendor service fee: {initialRequirement.vendor_charge_pct}% of CTC. Enter a new charge only to change the agreement quotation.</p>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select label="Charge type" value={commercial?.mode || ''} options={[
+              {value:'',label:'Keep existing / no new charge'}, {value:'percentage',label:'Percentage'}, {value:'fixed',label:'Fixed amount / Direct Margin'}
+            ]} onChange={(e) => setCommercial(e.target.value ? {version:1,mode:e.target.value as 'fixed'|'percentage',charge:'0',vendorPercent:'50',gstPercent:commercial?.gstPercent || '18',tax:commercial?.tax || 'exclusive'} : null)} />
+            {commercial && <>
+              <Input label={commercial.mode === 'percentage' ? 'Total vendor service charge (%)' : 'Total vendor service charge (currency amount)'} type="number" min={0} max={commercial.mode === 'percentage' ? 100 : undefined} step={commercial.mode === 'percentage' ? '0.000001' : '0.01'} value={commercial.charge} onChange={(e) => setCommercial({...commercial,charge:e.target.value})} />
+              <Select label="Service charge GST treatment" value={commercial.tax} options={[{value:'exclusive',label:'Without GST (GST added separately)'},{value:'inclusive',label:'With GST (included in amount)'}]} onChange={(e) => setCommercial({...commercial,tax:e.target.value as 'inclusive'|'exclusive'})} />
+              <Input label="GST rate (%)" type="number" min={0} max={100} step="0.01" value={commercial.gstPercent} onChange={(e) => setCommercial({...commercial,gstPercent:e.target.value})} />
+            </>}
           </div>
-        )}
+          {commercial && (() => { try { const shares=splitCharge(commercial); const unit=commercial.mode==='percentage'?'%':` ${currency}`; return <p className="text-sm font-medium">Vendor: {shares.vendor}{unit} · HireNest: {shares.hirenest}{unit}{commercial.tax==='inclusive'?' (quoted amounts include GST; net revenue is split after tax)':' · GST added separately'}</p>; } catch { return <p role="alert" className="text-sm">Enter valid service charge and GST values.</p>; } })()}
+        </section>
 
         {/* Budget Unit Selection (annual, monthly, or hourly) & Financial Governance */}
         <div className="pt-3 border-t border-[var(--border)] space-y-3.5">
@@ -1481,6 +1442,7 @@ export const RequirementFormModal: React.FC<{
             <h4 className="text-[12px] leading-[16px] font-medium text-[var(--text-secondary)]">
               Requirement budget &amp; financial governance
             </h4>
+            <Select label="Budget GST treatment" value={budgetTax} onChange={(e) => setBudgetTax(e.target.value as 'inclusive'|'exclusive'|'')} options={[{value:'',label:'Not specified'},{value:'inclusive',label:'With GST'},{value:'exclusive',label:'Without GST'}]} />
             {/* Mode Toggle: Budget range vs Fixed budget */}
             <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
               <button

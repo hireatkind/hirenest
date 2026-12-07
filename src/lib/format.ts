@@ -151,7 +151,7 @@ export function formatRequirementBudgetWithSubtitle(
   });
   return {
     formatted: display.formatted,
-    subtitle: display.subtitle,
+    subtitle: [display.subtitle, meta.budgetTax === 'inclusive' ? 'With GST' : meta.budgetTax === 'exclusive' ? 'Without GST' : null].filter(Boolean).join(' · ') || null,
     unit: display.unit,
     isClientMapped: meta.isClientMapped,
     mappedClientOrgId: meta.mappedClientOrgId,

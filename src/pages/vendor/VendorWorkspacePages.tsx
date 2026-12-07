@@ -1,3 +1,4 @@
+import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { supabase } from '../../lib/supabase';
 import { CandidateEmploymentSummary } from '../../components/domain/CandidateEmploymentSummary';
@@ -1401,7 +1402,8 @@ export const VendorRequirementDetailPage: React.FC = () => {
                 {formatSlaHours(req.submission_sla_hours)}
               </dd>
             </div>
-            {req.vendor_charge_pct != null && (
+            <VendorCommercialSummary requirement={req} />
+            {!parseRequirementMeta(req).commercial && req.vendor_charge_pct != null && (
               <div className="py-2 flex justify-between gap-2">
                 <dt className="text-[12px] text-[var(--text-secondary)]">Vendor service fee</dt>
                 <dd className="font-mono tabular-nums font-semibold text-[var(--text-primary)]">
@@ -1668,7 +1670,8 @@ export const VendorRequirementDetailPage: React.FC = () => {
                           <span className="text-[var(--text-secondary)]">{previewMatch.unproven_skills.slice(0, 6).join(', ')}{previewMatch.unproven_skills.length > 6 ? '…' : ''}</span>
                         </div>
                       )}
-                      {req.employment_type === 'full_time' && req.vendor_charge_pct != null && (
+                      <VendorCommercialSummary requirement={req} />
+                      {!parseRequirementMeta(req).commercial && req.employment_type === 'full_time' && req.vendor_charge_pct != null && (
                         <div className="pt-1 text-[11px] font-medium text-emerald-700 border-t border-[var(--border)]">
                           💰 Placement fee: {req.vendor_charge_pct}% of CTC upon successful hire
                         </div>
@@ -2679,7 +2682,8 @@ export const VendorCandidateDetailPage: React.FC = () => {
                           <span className="text-[var(--text-secondary)]">{previewMatch.unproven_skills.slice(0, 6).join(', ')}{previewMatch.unproven_skills.length > 6 ? '…' : ''}</span>
                         </div>
                       )}
-                      {selReq.employment_type === 'full_time' && selReq.vendor_charge_pct != null && (
+                      <VendorCommercialSummary requirement={selReq} />
+                      {!parseRequirementMeta(selReq).commercial && selReq.employment_type === 'full_time' && selReq.vendor_charge_pct != null && (
                         <div className="pt-1 text-[11px] font-medium text-emerald-700 border-t border-[var(--border)]">
                           💰 Placement fee: {selReq.vendor_charge_pct}% of CTC upon successful hire
                         </div>
@@ -3483,7 +3487,8 @@ export const VendorMatchIntelligencePage: React.FC = () => {
                             <span className="text-[12px] text-[var(--text-secondary)]">
                               {reqItem?.location || '-'} ({reqItem?.work_mode || '-'}) · {formatExperienceRange(reqItem?.min_experience ?? 0, reqItem?.max_experience ?? 0)}
                             </span>
-                            {reqItem?.employment_type === 'full_time' && reqItem.vendor_charge_pct != null && (
+                            {reqItem && <VendorCommercialSummary requirement={reqItem} />}
+                            {!(reqItem && parseRequirementMeta(reqItem).commercial) && reqItem?.employment_type === 'full_time' && reqItem.vendor_charge_pct != null && (
                               <span className="inline-flex items-center rounded px-2 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 💰 {reqItem.vendor_charge_pct}% CTC Placement fee
                               </span>
@@ -3577,7 +3582,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
                     onChange={(e) => setSelectedReqId(e.target.value)}
                     options={requirements.map((r) => {
                       const b = formatRequirementBudgetWithSubtitle(r);
-                      const feeInfo = r.employment_type === 'full_time' && r.vendor_charge_pct != null ? ` · ${r.vendor_charge_pct}% CTC fee` : '';
+                      const feeInfo = !parseRequirementMeta(r).commercial && r.employment_type === 'full_time' && r.vendor_charge_pct != null ? ` · ${r.vendor_charge_pct}% CTC fee` : '';
                       return {
                         value: r.id,
                         label: `${r.title} (${r.location} · ${b.formatted}${feeInfo})`,
@@ -3749,7 +3754,8 @@ export const VendorMatchIntelligencePage: React.FC = () => {
               <div>
                 <strong>Fitment Score:</strong> {submitMatchTarget.match.final_score}/100
               </div>
-              {submitMatchTarget.match.requirements?.employment_type === 'full_time' &&
+              {submitMatchTarget.match.requirements && <VendorCommercialSummary requirement={submitMatchTarget.match.requirements} />}
+                {!(submitMatchTarget.match.requirements && parseRequirementMeta(submitMatchTarget.match.requirements).commercial) && submitMatchTarget.match.requirements?.employment_type === 'full_time' &&
                 submitMatchTarget.match.requirements?.vendor_charge_pct != null && (
                   <div className="text-emerald-700 font-medium">
                     💰 Placement fee: {submitMatchTarget.match.requirements.vendor_charge_pct}% of CTC
@@ -3830,7 +3836,8 @@ export const VendorMatchIntelligencePage: React.FC = () => {
                     <span>{previewMatch.matched_skills.join(', ')}</span>
                   </div>
                 )}
-                {activeReq.employment_type === 'full_time' && activeReq.vendor_charge_pct != null && (
+                <VendorCommercialSummary requirement={activeReq} />
+                      {!parseRequirementMeta(activeReq).commercial && activeReq.employment_type === 'full_time' && activeReq.vendor_charge_pct != null && (
                   <div className="text-emerald-700 font-medium pt-1 border-t border-[var(--border)]">
                     💰 Placement fee: {activeReq.vendor_charge_pct}% of CTC
                   </div>

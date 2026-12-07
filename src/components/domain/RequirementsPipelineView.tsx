@@ -1,3 +1,4 @@
+import { VendorCommercialSummary } from './VendorCommercialSummary';
 import React, { useMemo } from 'react';
 import { formatExperienceRange } from '../../lib/format';
 import {
@@ -250,6 +251,7 @@ export const RequirementsPipelineGrid: React.FC<{
                   <RequirementRibbon requirement={req} />
                 </div>
 
+                <VendorCommercialSummary requirement={req} />
                 {/* Card Top Header */}
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">

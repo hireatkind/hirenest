@@ -1,3 +1,4 @@
+import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { usePersistedState } from '../../lib/usePersistedState';
 import { formatExperienceRange } from '../../lib/format';
@@ -2534,7 +2535,8 @@ export const HqRequirementDetailPage: React.FC = () => {
                 {req.submission_sla_hours}h
               </span>
             </div>
-            {req.vendor_charge_pct != null && (
+            <VendorCommercialSummary requirement={req} />
+            {!parseRequirementMeta(req).commercial && req.vendor_charge_pct != null && (
               <div className="py-2 flex justify-between gap-2">
                 <span className="text-[var(--text-secondary)]">Vendor service fee</span>
                 <span className="font-mono tabular-nums font-medium text-[var(--text-primary)]">
