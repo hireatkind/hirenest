@@ -402,8 +402,9 @@ export const CandidateFormModal: React.FC<{
         try {
           result = await createBulkCandidateRpc(createParams);
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          if (!/statement timeout|57014|504 Gateway Timeout/i.test(message)) throw error;
+          const message = mapSupabaseError(error);
+          const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+          if (code !== '57014' && !/statement timeout|57014|504 Gateway Timeout/i.test(message)) throw error;
           result = await createBulkCandidateRpc(createParams);
         }
 
@@ -470,7 +471,9 @@ export const CandidateFormModal: React.FC<{
               ? {
                   ...r,
                   status: 'error',
-                  statusMessage: mapSupabaseError(err),
+                  statusMessage: /statement timeout|57014/i.test(mapSupabaseError(err))
+                    ? 'Database import timed out. Ask the admin to run the bulk-import SQL repair, then click Ready to retry and Import candidates. Keep this window open to retain the parsed resume.'
+                    : mapSupabaseError(err),
                 }
               : r
           )
@@ -1023,7 +1026,11 @@ export const CandidateFormModal: React.FC<{
                             </div>
                           )}
                           {item.status === 'error' && (
-                            <Badge tone="danger">{item.statusMessage || 'Error'}</Badge>
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <p role="alert" className="min-w-0 break-words text-sm text-[var(--status-danger)]">{item.statusMessage || 'Error'}</p>
+                              {item.resumeHash && <Button type="button" size="sm" variant="outline" disabled={bulkSubmitting}
+                                onClick={() => updateBulkItemField(item.id, 'employment', item.employment)}>Ready to retry</Button>}
+                            </div>
                           )}
                           <button
                             type="button"
