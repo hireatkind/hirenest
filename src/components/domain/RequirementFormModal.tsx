@@ -10,7 +10,7 @@ import {
   getSavedBgvSuggestions,
   saveBgvSuggestion,
 } from '../../lib/bgv';
-import { parseExperienceInput } from '../../lib/format';
+import { parseExperienceInput, budgetGstSuffix } from '../../lib/format';
 import { z } from 'zod';
 import {
   Dialog,
@@ -698,7 +698,7 @@ export const RequirementFormModal: React.FC<{
             : 'Requirement created',
         description: savedReq.wasDuplicatePrevented
           ? `An identical active requirement (${savedReq.title}) already exists for this client and location. Linked to canonical ID ${savedReq.id.slice(0, 8).toUpperCase()}.`
-          : `${savedReq.title} · ${liveBudgetPreview.formatted}${
+          : `${savedReq.title} · ${liveBudgetPreview.formatted}{budgetGstSuffix({budgetTax: budgetTax || null, commercial: commercial ? JSON.stringify(commercial) : null})}${
               parsedInternalBudgetNum !== null
                 ? ` (Internal: ${formatBudgetDisplay({ budgetMode: 'fixed', budgetUnit, budgetMin: parsedInternalBudgetNum, budgetMax: parsedInternalBudgetNum, baseCurrency: 'INR' }).formatted})`
                 : ''
@@ -1589,7 +1589,7 @@ export const RequirementFormModal: React.FC<{
                 Preview only
               </div>
               <div className="mt-1 font-mono tabular-nums text-[15px] leading-[20px] font-semibold text-[var(--text-primary)]">
-                {liveBudgetPreview.formatted}
+                {liveBudgetPreview.formatted}{budgetGstSuffix({budgetTax: budgetTax || null, commercial: commercial ? JSON.stringify(commercial) : null})}
               </div>
               <div className="text-[12px] leading-[16px] text-[var(--text-secondary)]">
                 {liveBudgetPreview.subtitle || BUDGET_UNIT_METADATA[budgetUnit].fullLabel}

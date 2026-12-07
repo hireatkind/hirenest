@@ -1,4 +1,4 @@
-import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
+import { VendorCommercialSummary, VendorPaymentTermsCard } from '../../components/domain/VendorCommercialSummary';
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { supabase } from '../../lib/supabase';
 import { CandidateEmploymentSummary } from '../../components/domain/CandidateEmploymentSummary';
@@ -1363,17 +1363,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
                   ))}
                 </div>
               </div>
-              {reqMeta.paymentTerms && (
-                <div className="pt-4 border-t border-[var(--border)] space-y-2">
-                  <h3 className="text-[12px] font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
-                    <CreditCard className="h-4 w-4 text-[var(--text-secondary)]" />
-                    <span>Vendor Payment Terms &amp; Commercial Notes</span>
-                  </h3>
-                  <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 text-[13px] leading-relaxed text-[var(--text-primary)] font-medium">
-                    {reqMeta.paymentTerms}
-                  </div>
-                </div>
-              )}
+
             </div>
           )}
         </div>
@@ -1403,23 +1393,6 @@ export const VendorRequirementDetailPage: React.FC = () => {
                 {formatSlaHours(req.submission_sla_hours)}
               </dd>
             </div>
-            <VendorCommercialSummary requirement={req} factRow />
-            {!parseRequirementMeta(req).commercial && req.vendor_charge_pct != null && (
-              <div className="py-2 flex justify-between gap-2">
-                <dt className="text-[12px] text-[var(--text-secondary)]">Vendor service fee</dt>
-                <dd className="font-mono tabular-nums font-semibold text-[var(--text-primary)]">
-                  {req.vendor_charge_pct}%{req.employment_type === 'full_time' ? ' of CTC' : ''}
-                </dd>
-              </div>
-            )}
-            {reqMeta.paymentTerms && (
-              <div className="py-2 flex justify-between items-center gap-2">
-                <dt className="text-[12px] text-[var(--text-secondary)]">Payment terms</dt>
-                <dd className="font-mono tabular-nums font-medium text-[var(--text-primary)]">
-                  {reqMeta.paymentTerms}
-                </dd>
-              </div>
-            )}
             {reqMeta.joiningTimeline && (
               <div className="py-2 flex justify-between items-center gap-2">
                 <dt className="text-[12px] text-[var(--text-secondary)]">Joining</dt>
@@ -1502,20 +1475,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
               </dd>
             </div>
           </dl>
-          {reqMeta.paymentTerms && (
-            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 space-y-1.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)] flex items-center gap-1.5">
-                <CreditCard className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-                <span>Payment terms &amp; notes</span>
-              </div>
-              <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                {reqMeta.paymentTerms}
-              </div>
-              <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                Commercial payment terms applicable to placing vendor agency.
-              </p>
-            </div>
-          )}
+          <VendorPaymentTermsCard requirement={req} />
           {reqMeta.notes && (
             <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 space-y-1.5">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)] flex items-center gap-1.5">

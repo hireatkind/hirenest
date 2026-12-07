@@ -1,10 +1,17 @@
 import { format, differenceInMinutes, differenceInHours, parseISO } from 'date-fns';
 import type { SubmissionStage, InterviewRound, RequirementStatus, AppRole, Requirement } from '../types/db';
+import { readCommercial } from './vendorCommercials';
 import {
   parseRequirementMeta,
   formatBudgetDisplay,
   BUDGET_UNIT_METADATA,
 } from './enterpriseLifecycle';
+
+/** Explicit budget choice wins; older requirements inherit their selected GST setting. */
+export function budgetGstSuffix(meta: { budgetTax?: 'inclusive' | 'exclusive' | null; commercial?: string | null }): string {
+  const treatment = meta.budgetTax || readCommercial(meta.commercial)?.tax;
+  return treatment === 'inclusive' ? ' + GST' : treatment === 'exclusive' ? ' without GST' : '';
+}
 
 /** 48 -> "48 hours", 72 -> "3 days (72 hours)", 1 -> "1 hour". */
 export function formatSlaHours(hours: number | null | undefined): string {
@@ -84,7 +91,7 @@ export function formatCurrency(amount: number | null | undefined, currency = 'IN
         budgetMin: meta.budgetMin,
         budgetMax: meta.budgetMax,
         baseCurrency: meta.baseCurrency,
-      }).formatted;
+      }).formatted + budgetGstSuffix(meta);
     }
   }
 
@@ -150,7 +157,7 @@ export function formatRequirementBudgetWithSubtitle(
     workingDaysPerMonth: meta.workingDaysPerMonth,
   });
   return {
-    formatted: `${display.formatted}${meta.budgetTax === 'inclusive' ? ' · Budget includes GST' : meta.budgetTax === 'exclusive' ? ' · Budget excludes GST' : ''}`,
+    formatted: display.formatted + budgetGstSuffix(meta),
     subtitle: display.subtitle,
     unit: display.unit,
     isClientMapped: meta.isClientMapped,
