@@ -9,8 +9,18 @@ export function VendorCapabilitiesPage(){
  const qc=useQueryClient();
  const [orgId,setOrgId]=useState(''),[sectors,setSectors]=useState<string[]>([]),[models,setModels]=useState<string[]>([]),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [requesting,setRequesting]=useState(false);
- const requests=useQuery({queryKey:['vendor_capabilities_requests',profile?.id],enabled:Boolean(profile),queryFn:async()=>{const {data,error}=await supabase.from('vendor_capability_requests').select('*').order('created_at',{ascending:false});if(error)throw error;return data||[];}});
- const query=useQuery({queryKey:['vendor_capabilities',profile?.id],enabled:Boolean(profile),queryFn:async()=>{
+ const requests=useQuery({
+  queryKey:['vendor_capabilities_requests',profile?.id,profile?.org_id],
+  enabled:Boolean(profile && (internal || profile.org_id)),
+  queryFn:async()=>{
+   let query=supabase.from('vendor_capability_requests').select('*').order('created_at',{ascending:false});
+   if(!internal) query=query.eq('org_id',profile!.org_id);
+   const {data,error}=await query;
+   if(error) throw error;
+   return data||[];
+  },
+ });
+ const query=useQuery({queryKey:['vendor_capabilities',profile?.id,profile?.org_id],enabled:Boolean(profile),queryFn:async()=>{
   let q=supabase.from('organizations').select('id,name,status,staffing_capabilities,engagement_models').eq('type','vendor').order('name');
   if(!internal)q=q.eq('id',profile!.org_id);
   const {data,error}=await q;if(error)throw error;return data||[];

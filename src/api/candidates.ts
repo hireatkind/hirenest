@@ -8,7 +8,7 @@ import {
 import {
   isRequirementSoftDeleted,
 } from '../lib/enterpriseLifecycle';
-import { fetchCurrentVendorCapabilities, hydrateDeletedRequirementsFromBackend } from './requirements';
+import { fetchCurrentVendorCapabilities, hydrateDeletedRequirementsFromBackend, queryRequirementsForScope } from './requirements';
 import { matchesVendorCapabilities } from '../lib/vendorRequirementEligibility';
 import type {
   Candidate,
@@ -405,12 +405,16 @@ export async function fetchMatchesForRequirement(params: {
   const to = from + pageSize;
 
   await hydrateDeletedRequirementsFromBackend();
+  const capabilities = await fetchCurrentVendorCapabilities();
+  const previewOrgId = capabilities?.previewOrgId;
+  let candidatePool = supabase.from('candidates')
+    .select('*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)')
+    .order('created_at', { ascending: false }).limit(250);
+  if (previewOrgId) candidatePool = candidatePool.eq('owner_vendor_org_id', previewOrgId);
 
   // Fetch requirement, existing match rows, and full candidate pool in parallel
-  const [reqRes, matchesRes, candidatesRes, capabilities] = await Promise.all([
-    supabase
-      .from('requirements')
-      .select('*, organizations:client_org_id(id, name)')
+  const [reqRes, matchesRes, candidatesRes] = await Promise.all([
+    queryRequirementsForScope(capabilities)
       .eq('id', params.requirementId)
       .maybeSingle(),
     supabase
@@ -419,20 +423,15 @@ export async function fetchMatchesForRequirement(params: {
         '*, candidates:candidate_id(*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name))'
       )
       .eq('requirement_id', params.requirementId),
-    supabase
-      .from('candidates')
-      .select(
-        '*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)'
-      )
-      .order('created_at', { ascending: false })
-      .limit(250),
-    fetchCurrentVendorCapabilities(),
+    candidatePool,
   ]);
 
   if (matchesRes.error) throw matchesRes.error;
 
   const requirement = reqRes.data as Requirement | null;
-  const existingMatches = (matchesRes.data || []) as CandidateMatch[];
+  const existingMatches = ((matchesRes.data || []) as CandidateMatch[]).filter(match =>
+    !previewOrgId || match.candidates?.owner_vendor_org_id === previewOrgId
+  );
   const allCandidates = (candidatesRes.data || []) as Candidate[];
 
   // Reusable candidates (rejected, released, or from closed / on-hold requirements) must always
@@ -460,10 +459,12 @@ export async function fetchMatchesForRequirement(params: {
     }
     const ids = Array.from(missing).slice(0, 300);
     if (ids.length > 0) {
-      const { data: extra } = await supabase
+      let extraQuery = supabase
         .from('candidates')
         .select('*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)')
         .in('id', ids);
+      if (previewOrgId) extraQuery = extraQuery.eq('owner_vendor_org_id', previewOrgId);
+      const { data: extra } = await extraQuery;
       allCandidates.push(...((extra || []) as Candidate[]));
     }
   } catch {
@@ -481,7 +482,7 @@ export async function fetchMatchesForRequirement(params: {
   const rawSkills = Array.isArray(requirement.skills) ? requirement.skills : [];
   const atomicSkills = decomposeCompoundSkills(rawSkills);
   const hasCompoundSkill = rawSkills.some((s) => /[;/\n]|,\s|\band\b/i.test(s));
-  if (hasCompoundSkill && atomicSkills.length > rawSkills.length) {
+  if (!previewOrgId && hasCompoundSkill && atomicSkills.length > rawSkills.length) {
     void supabase
       .from('requirements')
       .update({ skills: atomicSkills })
@@ -581,7 +582,7 @@ export async function fetchMatchesForRequirement(params: {
     }
   }
 
-  if (updatesToSync.length > 0) {
+  if (!previewOrgId && updatesToSync.length > 0) {
     void Promise.allSettled(
       updatesToSync.map((u) =>
         supabase
@@ -632,29 +633,26 @@ export async function fetchMatchesForCandidate(params: {
   const to = from + pageSize;
 
   await hydrateDeletedRequirementsFromBackend();
+  const capabilities = await fetchCurrentVendorCapabilities();
+  const previewOrgId = capabilities?.previewOrgId;
+  let candidateQuery = supabase.from('candidates')
+    .select('*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)')
+    .eq('id', params.candidateId);
+  if (previewOrgId) candidateQuery = candidateQuery.eq('owner_vendor_org_id', previewOrgId);
 
-  const [candRes, matchesRes, reqsRes, catalogRes, capabilities] = await Promise.all([
-    supabase
-      .from('candidates')
-      .select(
-        '*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)'
-      )
-      .eq('id', params.candidateId)
-      .maybeSingle(),
+  const [candRes, matchesRes, reqsRes, catalogRes] = await Promise.all([
+    candidateQuery.maybeSingle(),
     supabase
       .from('candidate_matches')
       .select('*, requirements:requirement_id(*, organizations:client_org_id(id, name))')
       .eq('candidate_id', params.candidateId),
-    supabase
-      .from('requirements')
-      .select('*, organizations:client_org_id(id, name)')
+    queryRequirementsForScope(capabilities)
       .in('status', ['open', 'pending_approval', 'draft'])
       .order('created_at', { ascending: false })
       .limit(100),
-    fetch('/api/requirements/catalog')
+    previewOrgId ? { requirements: [] } : fetch('/api/requirements/catalog')
       .then((r) => (r.ok ? r.json() : { requirements: [] }))
       .catch(() => ({ requirements: [] })),
-    fetchCurrentVendorCapabilities(),
   ]);
 
   if (matchesRes.error) throw matchesRes.error;
@@ -667,6 +665,7 @@ export async function fetchMatchesForCandidate(params: {
     : [];
 
   if (!candidate) {
+    if (previewOrgId) return { data: [], count: 0 };
     const activeFallback = existingMatches.filter(
       (m) =>
         m.requirements &&

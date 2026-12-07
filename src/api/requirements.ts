@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { getVendorPreviewOrgId } from '../auth/organizationPreview';
 import { matchesVendorCapabilities, type VendorRequirementCapabilities } from '../lib/vendorRequirementEligibility';
 import {
   computeRequirementDuplicateGroupKey,
@@ -30,21 +31,40 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 25;
 
-/** Read the signed-in vendor's approved organisation settings, never their pending request. */
-export async function fetchCurrentVendorCapabilities(requireVendor = false): Promise<VendorRequirementCapabilities | null> {
+type VendorRequirementScope = VendorRequirementCapabilities & { previewOrgId?: string };
+
+/** Load approved preferences for the signed-in vendor or the vendor HQ is previewing. */
+export async function fetchCurrentVendorCapabilities(requireVendor = false): Promise<VendorRequirementScope | null> {
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) throw sessionError;
   if (!session) return requireVendor ? {} : null;
   const { data: profile, error: profileError } = await supabase.from('profiles')
     .select('role, org_id, status').eq('id', session.user.id).maybeSingle();
   if (profileError) throw profileError;
-  if (!profile?.role?.startsWith('vendor_')) return requireVendor ? {} : null;
-  if (profile.status !== 'active' || !profile.org_id) return {};
+  const isVendor = Boolean(profile?.role?.startsWith('vendor_'));
+  const isActiveHq = profile?.status === 'active' && (profile.role === 'admin' || profile.role === 'recruiter');
+  const previewOrgId = isActiveHq ? getVendorPreviewOrgId() : null;
+  if (!isVendor && !previewOrgId) return requireVendor ? {} : null;
+  const orgId = previewOrgId || profile?.org_id;
+  if (profile?.status !== 'active' || !orgId) return {};
   const { data, error } = await supabase.from('organizations')
-    .select('staffing_capabilities, engagement_models').eq('id', profile.org_id)
+    .select('staffing_capabilities, engagement_models').eq('id', orgId)
     .eq('type', 'vendor').eq('status', 'approved').maybeSingle();
   if (error) throw error;
-  return data || {};
+  return { ...data, previewOrgId: previewOrgId ?? undefined };
+}
+
+export function queryRequirementsForScope(scope: VendorRequirementScope | null) {
+  const fields = '*, organizations:client_org_id(id, name)';
+  if (!scope?.previewOrgId) return supabase.from('requirements').select(fields);
+
+  // An internal session can read all requirements. Constrain previews to the
+  // selected vendor's active shares, just as a real vendor session is scoped by RLS.
+  return supabase.from('requirements')
+    .select('*, organizations:client_org_id(id, name), preview_share:requirement_vendor_shares!inner(vendor_org_id)')
+    .eq('preview_share.vendor_org_id', scope.previewOrgId)
+    .is('preview_share.revoked_at', null)
+    .in('status', ['open', 'on_hold', 'closed', 'filled']);
 }
 
 const UNMAPPED_CLIENT_ORG_NAME = 'Internal / Unmapped';
@@ -460,9 +480,7 @@ export async function fetchRequirements(params: {
   await hydrateDeletedRequirementsFromBackend();
   const capabilities = await fetchCurrentVendorCapabilities(params.forVendor);
 
-  let query = supabase
-    .from('requirements')
-    .select('*, organizations:client_org_id(id, name)')
+  let query = queryRequirementsForScope(capabilities)
     .order('created_at', { ascending: false });
 
   if (params.clientOrgId) query = query.eq('client_org_id', params.clientOrgId);
@@ -478,7 +496,7 @@ export async function fetchRequirements(params: {
     if (error) throw error;
     allRows = (data || []) as Requirement[];
   } catch (err) {
-    if (!params.forVendor) throw err;
+    if (!params.forVendor || capabilities?.previewOrgId) throw err;
     console.warn('[HireNestOS] Direct requirements fetch failed, falling back to server catalog:', err);
   }
 
@@ -495,7 +513,7 @@ export async function fetchRequirements(params: {
 
   // If querying for Vendor workspace, merge with backend published catalog so eligible open requirements are always visible
   if (params.forVendor) {
-    const backendCatalog = await fetchVendorCatalogFromBackend();
+    const backendCatalog = capabilities?.previewOrgId ? { requirements: [] } : await fetchVendorCatalogFromBackend();
     const byId = new Map<string, Requirement>();
     for (const r of allRows) {
       if (!isRequirementSoftDeleted(r)) {
@@ -593,14 +611,13 @@ export async function fetchRequirementById(
 
   let req: Requirement | null = null;
   try {
-    const { data, error } = await supabase
-      .from('requirements')
-      .select('*, organizations:client_org_id(id, name)')
+    const { data, error } = await queryRequirementsForScope(capabilities)
       .eq('id', id)
       .maybeSingle();
     if (error) throw error;
     req = data as Requirement | null;
   } catch (err) {
+    if (capabilities?.previewOrgId) throw err;
     console.warn('[HireNestOS] Direct requirement fetch failed, checking backend catalog:', err);
   }
 
@@ -609,6 +626,7 @@ export async function fetchRequirementById(
   }
 
   if (!req) {
+    if (capabilities?.previewOrgId) return null;
     const backendCatalog = await fetchVendorCatalogFromBackend(options?.viewerOrgId || undefined);
     req = backendCatalog.requirements.find((r) => r.id === id) || null;
     if (req && !options?.allowDeletedForAdminAudit && isRequirementSoftDeleted(req)) {
@@ -1505,7 +1523,9 @@ export async function fetchRequirementVendorShares(
     .order('shared_at', { ascending: false });
 
   if (requirementId) query = query.eq('requirement_id', requirementId);
-  if (vendorOrgId) query = query.eq('vendor_org_id', vendorOrgId);
+  const scopedVendorId = capabilities?.previewOrgId || vendorOrgId;
+  if (scopedVendorId) query = query.eq('vendor_org_id', scopedVendorId);
+  if (capabilities) query = query.is('revoked_at', null);
 
   let dbShares: RequirementVendorShare[] = [];
   try {
@@ -1517,17 +1537,19 @@ export async function fetchRequirementVendorShares(
       return true;
     });
   } catch (err) {
+    if (capabilities?.previewOrgId) throw err;
     console.warn('[HireNestOS] Direct shares fetch failed, falling back to server catalog:', err);
   }
 
   // Merge with backend catalog shares so both Admin requirement detail (Overview / Vendor sharing)
   // and Vendor workspace views always reflect active requirement shares
-  const backendCatalog = await fetchVendorCatalogFromBackend(vendorOrgId);
+  const backendCatalog = capabilities?.previewOrgId ? { shares: [] } : await fetchVendorCatalogFromBackend(vendorOrgId);
   const byReqId = new Map<string, RequirementVendorShare>();
   for (const sh of dbShares) {
     byReqId.set(`${sh.requirement_id}:${sh.vendor_org_id}`, sh);
   }
   for (const sh of backendCatalog.shares) {
+    if (scopedVendorId && sh.vendor_org_id !== scopedVendorId) continue;
     if (requirementId && sh.requirement_id !== requirementId) continue;
     if (isRequirementSoftDeleted(sh.requirement_id)) continue;
     if (sh.requirements && isRequirementSoftDeleted(sh.requirements)) continue;

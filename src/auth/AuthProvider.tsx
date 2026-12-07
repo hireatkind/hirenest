@@ -3,6 +3,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import type { AppRole, Organization, Profile } from '../types/db';
+import { ORGANIZATION_PREVIEW_KEY } from './organizationPreview';
 
 interface AuthContextValue {
   session: Session | null;
@@ -53,7 +54,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [impersonatedOrg, setImpersonatedOrg] = useState<Organization | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
-      const raw = window.sessionStorage.getItem('hirenest_impersonated_org');
+      const raw = window.sessionStorage.getItem(ORGANIZATION_PREVIEW_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -160,7 +161,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const startImpersonating = useCallback(
     (targetOrg: Organization) => {
       try {
-        window.sessionStorage.setItem('hirenest_impersonated_org', JSON.stringify(targetOrg));
+        window.sessionStorage.setItem(ORGANIZATION_PREVIEW_KEY, JSON.stringify(targetOrg));
       } catch {
         // ignore
       }
@@ -172,7 +173,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const stopImpersonating = useCallback(() => {
     try {
-      window.sessionStorage.removeItem('hirenest_impersonated_org');
+      window.sessionStorage.removeItem(ORGANIZATION_PREVIEW_KEY);
     } catch {
       // ignore
     }

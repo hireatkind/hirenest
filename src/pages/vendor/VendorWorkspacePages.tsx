@@ -165,7 +165,7 @@ export const VendorDashboardPage: React.FC = () => {
   const [quickFilter, setQuickFilter] = useState<PipelineQuickFilter>('all');
 
   const { data: reqsData } = useQuery({
-    queryKey: ['vendor_requirements', 1, ''],
+    queryKey: ['vendor_requirements', profile?.org_id, 1, ''],
     queryFn: () => fetchRequirements({ page: 1, pageSize: 100, forVendor: true }),
     refetchInterval: 8000,
     refetchOnWindowFocus: true,
@@ -650,7 +650,7 @@ export const VendorRequirementsPage: React.FC = () => {
   const [viewMode, setViewMode] = usePersistedState<'cards' | 'table'>(fk('view'), 'cards');
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['vendor_requirements', page, search],
+    queryKey: ['vendor_requirements', profile?.org_id, page, search],
     queryFn: () => fetchRequirements({ page, pageSize: 100, search, forVendor: true }),
     refetchInterval: 8000,
     refetchOnWindowFocus: true,
@@ -3195,7 +3195,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
 
   // 1. Fetch all vendor-visible open requirements
   const { data: reqsData, isLoading: loadingReqs } = useQuery({
-    queryKey: ['vendor_requirements_for_matches'],
+    queryKey: ['vendor_requirements_for_matches', profile?.org_id],
     queryFn: () => fetchRequirements({ page: 1, pageSize: 200, status: 'open', forVendor: true }),
   });
   const requirements = useMemo(() => {
