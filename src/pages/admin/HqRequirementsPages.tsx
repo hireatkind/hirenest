@@ -1142,7 +1142,7 @@ export const HqRequirementDetailPage: React.FC = () => {
   const { data: financials } = useQuery({
     queryKey: ['requirement_financials', id],
     queryFn: () => fetchRequirementFinancials(id!),
-    enabled: Boolean(id),
+    enabled: Boolean(id && isAdmin),
   });
 
   const { data: margins } = useQuery({
@@ -2650,7 +2650,7 @@ export const HqRequirementDetailPage: React.FC = () => {
         clientOrgsError={mappingClientsError ? mapSupabaseError(mappingClientsError) : undefined}
         onReloadClientOrgs={() => { void reloadMappingClients(); }}
         initialRequirement={req}
-        initialFinancials={financials}
+        initialFinancials={isAdmin ? financials : null}
         initialMargins={margins}
       />
 

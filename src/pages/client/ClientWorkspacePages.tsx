@@ -1,3 +1,4 @@
+import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
 import React, { useMemo, useState } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
@@ -601,6 +602,7 @@ export const ClientRequirementsPage: React.FC = () => {
                             {budgetInfo.subtitle}
                           </div>
                         )}
+                        <VendorCommercialSummary requirement={req} compact />
                       </td>
                       <td className="font-mono tabular-nums text-[var(--text-secondary)]">
                         {formatLocalDate(req.created_at)}
@@ -950,6 +952,7 @@ export const ClientRequirementDetailPage: React.FC = () => {
               </div>
             </div>
 
+            <VendorCommercialSummary requirement={req} />
             {/* Budget & Financial Governance Summary Card */}
             <div className="pt-4 border-t border-[var(--border)]">
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-3">

@@ -1,3 +1,4 @@
+import { VendorCommercialSummary } from './VendorCommercialSummary';
 import { readCommercial, splitCharge, validateCommercial, type VendorCommercial } from '../../lib/vendorCommercials';
 import React, { useState, useEffect, useRef } from 'react';
 import { ShieldCheck, X, Plus, ChevronDown, Check } from 'lucide-react';
@@ -671,7 +672,7 @@ export const RequirementFormModal: React.FC<{
       }
 
       // Fire-and-forget financials/margins — non-blocking, don't delay the form close
-      if (isHq) void upsertRequirementFinancials({
+      if (isAdmin) void upsertRequirementFinancials({
         requirement_id: savedReq.id,
         actual_client_budget: parsedInternalBudgetNum,
         notes: financialNotesInput.trim() || null,
@@ -1424,7 +1425,7 @@ export const RequirementFormModal: React.FC<{
             hint="Client travel or in-office attendance rules."
           />
         </div>
-        <section className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-3">
+        {isAdmin ? <section className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-3">
           <h3 className="font-semibold">Vendor service charges</h3>
           <p className="text-sm text-[var(--text-secondary)]">The agreed service charge is split equally between the vendor and HireNest. GST is separate from distributable revenue.</p>
           {!commercial && initialRequirement?.vendor_charge_pct != null && <p className="text-sm">Existing vendor service fee: {initialRequirement.vendor_charge_pct}% of CTC. Enter a new charge only to change the agreement quotation.</p>}
@@ -1439,7 +1440,7 @@ export const RequirementFormModal: React.FC<{
             </>}
           </div>
           {commercial && (() => { try { const shares=splitCharge(commercial); const unit=commercial.mode==='percentage'?'%':` ${currency}`; return <p className="text-sm font-medium">Vendor: {shares.vendor}{unit} · HireNest: {shares.hirenest}{unit}{commercial.tax==='inclusive'?' (quoted amounts include GST; net revenue is split after tax)':' · GST added separately'}</p>; } catch { return <p role="alert" className="text-sm">Enter valid service charge and GST values.</p>; } })()}
-        </section>
+        </section> : initialRequirement ? <VendorCommercialSummary requirement={initialRequirement} /> : null}
 
         {/* Budget Unit Selection (annual, monthly, or hourly) & Financial Governance */}
         <div className="pt-3 border-t border-[var(--border)] space-y-3.5">
@@ -1601,7 +1602,7 @@ export const RequirementFormModal: React.FC<{
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            {isHq && (
+            {isAdmin && (
             <Input
               label={`Internal client budget (${budgetUnit})`}
               type="number"

@@ -6,7 +6,7 @@ begin;
 drop policy if exists financials_exclude_clients on public.requirement_financials;
 create policy financials_exclude_clients on public.requirement_financials
 as restrictive for all to authenticated
-using (not private.is_client_user()) with check (not private.is_client_user());
+using (private.is_admin()) with check (private.is_admin());
 
 create or replace function public.publish_client_requirement(p_requirement_id uuid)
 returns void language plpgsql security definer set search_path='' as $$

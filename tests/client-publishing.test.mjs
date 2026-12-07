@@ -8,6 +8,7 @@ test('client publication checks tenant, role and trial; shares only approved ven
  try {
  await db.exec(`create role anon;create role authenticated;create schema auth;create schema private;
  create function auth.uid() returns uuid language sql as $$select nullif(current_setting('test.user',true),'')::uuid$$;
+ create function private.is_admin() returns boolean language sql as $$select current_setting('test.client',true)='admin'$$;
  create function private.is_client_user() returns boolean language sql as $$select current_setting('test.client',true)='yes'$$;
  create table public.organizations(id uuid primary key,type text,status text);
  create table public.profiles(id uuid primary key,role text,status text,org_id uuid);
@@ -44,6 +45,12 @@ test('client publication checks tenant, role and trial; shares only approved ven
  await db.exec(`select set_config('test.client','yes',false);set role authenticated;`);
  assert.equal((await db.query('select * from public.requirement_financials')).rows.length,0);
  await assert.rejects(db.query('insert into public.requirement_financials values($1,99)',[req]),/row-level security/);
+ for (const role of ['vendor','recruiter']) {
+   await db.query("select set_config('test.client',$1,false)",[role]);
+   assert.equal((await db.query('select * from public.requirement_financials')).rows.length,0);
+ }
+ await db.exec("select set_config('test.client','admin',false)");
+ assert.equal((await db.query('select * from public.requirement_financials')).rows.length,1);
  await db.exec('reset role');
  assert.equal((await db.query('select actual_client_budget from public.requirement_financials')).rows[0].actual_client_budget,'16');
  } finally {await db.close();}

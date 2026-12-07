@@ -15,7 +15,7 @@ test('service fee GST does not implicitly set salary budget GST',()=>{
  const req=requirement(null);
  assert.match(formatRequirementBudgetWithSubtitle(req).formatted,/GST not specified/);
  const html=renderToStaticMarkup(React.createElement(VendorCommercialSummary,{requirement:req,compact:true}));
- assert.match(html,/Service charge: 8.33%/); assert.match(html,/With GST \(18%\)/);
+ assert.match(html,/Vendor service fee: 4.165%/); assert.match(html,/\+ GST \(18%\)/); assert.doesNotMatch(html,/HireNest|8.33%|Net:|Total:/);
 });
 test('editing unrelated requirement metadata preserves both tax selections',()=>{
  const meta=parseRequirementMeta(requirement('exclusive'));
