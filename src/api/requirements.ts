@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { matchesVendorCapabilities, type VendorRequirementCapabilities } from '../lib/vendorRequirementEligibility';
 import {
   computeRequirementDuplicateGroupKey,
   computeRequirementFingerprint,
@@ -28,6 +29,23 @@ import type {
 } from '../types/db';
 
 const DEFAULT_PAGE_SIZE = 25;
+
+/** Read the signed-in vendor's approved organisation settings, never their pending request. */
+export async function fetchCurrentVendorCapabilities(requireVendor = false): Promise<VendorRequirementCapabilities | null> {
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw sessionError;
+  if (!session) return requireVendor ? {} : null;
+  const { data: profile, error: profileError } = await supabase.from('profiles')
+    .select('role, org_id, status').eq('id', session.user.id).maybeSingle();
+  if (profileError) throw profileError;
+  if (!profile?.role?.startsWith('vendor_')) return requireVendor ? {} : null;
+  if (profile.status !== 'active' || !profile.org_id) return {};
+  const { data, error } = await supabase.from('organizations')
+    .select('staffing_capabilities, engagement_models').eq('id', profile.org_id)
+    .eq('type', 'vendor').eq('status', 'approved').maybeSingle();
+  if (error) throw error;
+  return data || {};
+}
 
 const UNMAPPED_CLIENT_ORG_NAME = 'Internal / Unmapped';
 
@@ -440,6 +458,7 @@ export async function fetchRequirements(params: {
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
 
   await hydrateDeletedRequirementsFromBackend();
+  const capabilities = await fetchCurrentVendorCapabilities(params.forVendor);
 
   let query = supabase
     .from('requirements')
@@ -468,7 +487,7 @@ export async function fetchRequirements(params: {
     allRows = allRows.filter((r) => !isRequirementSoftDeleted(r));
   }
 
-  if (allRows.length > 0 && !params.forVendor) {
+  if (allRows.length > 0 && !capabilities) {
     void syncRequirementsCatalogWithBackend(
       allRows.filter((r) => !isRequirementSoftDeleted(r))
     );
@@ -508,6 +527,7 @@ export async function fetchRequirements(params: {
   }
 
   let filtered = allRows.filter((req) => {
+    if (capabilities && !matchesVendorCapabilities(req, capabilities)) return false;
     if (!params.includeDeleted && isRequirementSoftDeleted(req)) {
       return false;
     }
@@ -565,6 +585,7 @@ export async function fetchRequirementById(
   options?: { viewerRole?: AppRole; viewerOrgId?: string | null; allowDeletedForAdminAudit?: boolean }
 ): Promise<Requirement | null> {
   await hydrateDeletedRequirementsFromBackend();
+  const capabilities = await fetchCurrentVendorCapabilities(options?.viewerRole?.startsWith('vendor_'));
 
   if (!options?.allowDeletedForAdminAudit && isRequirementSoftDeleted(id)) {
     return null;
@@ -593,7 +614,7 @@ export async function fetchRequirementById(
     if (req && !options?.allowDeletedForAdminAudit && isRequirementSoftDeleted(req)) {
       return null;
     }
-  } else {
+  } else if (!capabilities) {
     // If HQ opens a requirement that is still in draft or pending_approval, auto-publish & share with vendors
     const isHqViewer =
       !options?.viewerRole ||
@@ -615,6 +636,7 @@ export async function fetchRequirementById(
   }
 
   if (!req) return null;
+  if (capabilities && !matchesVendorCapabilities(req, capabilities)) return null;
 
   if (options?.viewerRole) {
     const access = evaluateRequirementAccess({
@@ -1475,6 +1497,7 @@ export async function fetchRequirementVendorShares(
   vendorOrgId?: string
 ): Promise<RequirementVendorShare[]> {
   await hydrateDeletedRequirementsFromBackend();
+  const capabilities = await fetchCurrentVendorCapabilities();
 
   let query = supabase
     .from('requirement_vendor_shares')
@@ -1513,7 +1536,9 @@ export async function fetchRequirementVendorShares(
       byReqId.set(`${sh.requirement_id}:${sh.vendor_org_id}`, sh);
     }
   }
-  return Array.from(byReqId.values());
+  return Array.from(byReqId.values()).filter((share) =>
+    !capabilities || (share.requirements && matchesVendorCapabilities(share.requirements, capabilities))
+  );
 }
 
 // Section 5.4 RPCs for Requirements

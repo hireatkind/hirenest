@@ -726,7 +726,7 @@ export const HqRequirementsListPage: React.FC = () => {
                   <th>Client mapping</th>
                   <th>Status</th>
                   <th>Location &amp; mode</th>
-                  <th className="text-right">Vendor budget</th>
+                  <th className="text-right">Budget</th>
                   <th className="text-right">SLA</th>
                   <th>Created</th>
                   <th className="text-right">Actions</th>
@@ -2604,7 +2604,7 @@ export const HqRequirementDetailPage: React.FC = () => {
               </span>
             </div>
             <div className="py-2 flex justify-between gap-2">
-              <span className="text-[var(--text-secondary)]">Vendor budget</span>
+              <span className="text-[var(--text-secondary)]">Budget</span>
               <div className="text-right">
                 <div className="font-mono tabular-nums font-medium text-[var(--text-primary)]">
                   {formatRequirementBudgetWithSubtitle(req).formatted}

@@ -853,7 +853,7 @@ export const VendorRequirementsPage: React.FC = () => {
                 <tr>
                   <th>Requirement</th>
                   <th>Location &amp; mode</th>
-                  <th className="text-right">Vendor budget</th>
+                  <th className="text-right">Budget</th>
                   <th>Acknowledgement</th>
                   <th>SLA countdown</th>
                 </tr>
@@ -1133,7 +1133,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
       <RequirementRibbon requirement={req} className="mb-1" />
       <PageHeader
         title={req.title}
-        description={`${req.location} (${req.work_mode}) · ${formatExperienceRange(req.min_experience, req.max_experience)} · Vendor budget: ${budgetInfo.formatted}${budgetInfo.subtitle ? ` (${budgetInfo.subtitle})` : ''}`}
+        description={`${req.location} (${req.work_mode}) · ${formatExperienceRange(req.min_experience, req.max_experience)} · Budget: ${budgetInfo.formatted}${budgetInfo.subtitle ? ` (${budgetInfo.subtitle})` : ''}`}
         actions={
           <div className="flex items-center gap-2">
             {share ? (
@@ -1375,7 +1375,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
           </h3>
           <dl className="divide-y divide-[var(--border)] text-[13px]">
             <div className="py-2 flex justify-between gap-2">
-              <dt className="text-[12px] text-[var(--text-secondary)]">Vendor budget</dt>
+              <dt className="text-[12px] text-[var(--text-secondary)]">Budget</dt>
               <dd className="text-right">
                 <div className="font-mono tabular-nums font-medium text-[var(--text-primary)]">
                   {budgetInfo.formatted}
@@ -3457,7 +3457,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
-                            <span>Vendor budget: <strong className="text-[var(--text-primary)]">{budgetInfo.formatted}</strong></span>
+                            <span>Budget: <strong className="text-[var(--text-primary)]">{budgetInfo.formatted}</strong></span>
                             <span>•</span>
                             <span>{m.experience_note || `${activeCandidate?.total_experience_years ?? 0} yrs experience`}</span>
                           </div>

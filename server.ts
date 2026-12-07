@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import dotenv from 'dotenv';
 import { createClient } from '@supabase/supabase-js';
+import { matchesVendorCapabilities } from './src/lib/vendorRequirementEligibility';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   type BillingCycle,
@@ -2053,8 +2054,13 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       if(req.body?.vendorOrgId!==auth.orgId){res.status(403).json({error:'Vendor organisation access denied.'});return;}
       const token=req.headers.authorization!.slice('Bearer '.length).trim();
       const caller=createClient(process.env.VITE_SUPABASE_URL!,process.env.VITE_SUPABASE_ANON_KEY!,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false}});
-      const {data,error}=await caller.from('requirements').select('id').eq('id',String(req.body?.requirementId||'')).maybeSingle();
-      if(error||!data){res.status(403).json({error:'Requirement is not shared with your agency or does not match its approved capabilities.'});return;}
+      const [requirement, capabilities] = await Promise.all([
+        caller.from('requirements').select('currency,employment_type').eq('id', String(req.body?.requirementId || '')).maybeSingle(),
+        caller.from('organizations').select('staffing_capabilities,engagement_models').eq('id', auth.orgId).eq('type', 'vendor').eq('status', 'approved').maybeSingle(),
+      ]);
+      if (!requirement.data || !capabilities.data || !matchesVendorCapabilities(requirement.data, capabilities.data)) {
+        res.status(403).json({error:'Requirement is not shared with your agency or does not match its approved capabilities.'});return;
+      }
       next();return;
     }
     res.status(403).json({error:'Vendor access to this requirement operation is denied.'});
@@ -2530,7 +2536,14 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     const caller = createClient(process.env.VITE_SUPABASE_URL!,process.env.VITE_SUPABASE_ANON_KEY!,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false}});
     const result = await caller.from('requirements').select('*, organizations:client_org_id(id,name)').order('created_at',{ascending:false}).limit(1000);
     if (result.error) { res.status(503).json({error:'Could not load authorised requirements.'}); return; }
-    const requirements = (result.data || []).filter((r:any)=>!isRequirementSoftDeleted(r));
+    let requirements = (result.data || []).filter(r => !isRequirementSoftDeleted(r));
+    if (auth.role.startsWith('vendor_')) {
+      const { data: capabilities, error } = await caller.from('organizations')
+        .select('staffing_capabilities,engagement_models').eq('id', auth.orgId)
+        .eq('type', 'vendor').eq('status', 'approved').maybeSingle();
+      if (error) { res.status(503).json({ error: 'Could not load approved vendor preferences.' }); return; }
+      requirements = capabilities ? requirements.filter(r => matchesVendorCapabilities(r, capabilities)) : [];
+    }
     const shares = requirements.length ? await caller.from('requirement_vendor_shares').select('*').in('requirement_id',requirements.map((r:any)=>r.id)).is('revoked_at',null) : {data:[],error:null};
     if (shares.error) { res.status(503).json({error:'Could not load requirement shares.'}); return; }
     res.json({requirements,shares:(shares.data || []).map((share:any)=>({...share,requirements:requirements.find((r:any)=>r.id===share.requirement_id)}))});

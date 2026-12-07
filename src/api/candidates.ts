@@ -8,7 +8,8 @@ import {
 import {
   isRequirementSoftDeleted,
 } from '../lib/enterpriseLifecycle';
-import { hydrateDeletedRequirementsFromBackend } from './requirements';
+import { fetchCurrentVendorCapabilities, hydrateDeletedRequirementsFromBackend } from './requirements';
+import { matchesVendorCapabilities } from '../lib/vendorRequirementEligibility';
 import type {
   Candidate,
   CandidateContacts,
@@ -406,7 +407,7 @@ export async function fetchMatchesForRequirement(params: {
   await hydrateDeletedRequirementsFromBackend();
 
   // Fetch requirement, existing match rows, and full candidate pool in parallel
-  const [reqRes, matchesRes, candidatesRes] = await Promise.all([
+  const [reqRes, matchesRes, candidatesRes, capabilities] = await Promise.all([
     supabase
       .from('requirements')
       .select('*, organizations:client_org_id(id, name)')
@@ -425,6 +426,7 @@ export async function fetchMatchesForRequirement(params: {
       )
       .order('created_at', { ascending: false })
       .limit(250),
+    fetchCurrentVendorCapabilities(),
   ]);
 
   if (matchesRes.error) throw matchesRes.error;
@@ -469,7 +471,8 @@ export async function fetchMatchesForRequirement(params: {
   }
 
   // Match intelligence is only meaningful for ACTIVE (open) requirements.
-  if (!requirement || isRequirementSoftDeleted(requirement) || requirement.status !== 'open') {
+  if (!requirement || isRequirementSoftDeleted(requirement) || requirement.status !== 'open' ||
+      (capabilities && !matchesVendorCapabilities(requirement, capabilities))) {
     return { data: [], count: 0 };
   }
 
@@ -630,7 +633,7 @@ export async function fetchMatchesForCandidate(params: {
 
   await hydrateDeletedRequirementsFromBackend();
 
-  const [candRes, matchesRes, reqsRes, catalogRes] = await Promise.all([
+  const [candRes, matchesRes, reqsRes, catalogRes, capabilities] = await Promise.all([
     supabase
       .from('candidates')
       .select(
@@ -651,6 +654,7 @@ export async function fetchMatchesForCandidate(params: {
     fetch('/api/requirements/catalog')
       .then((r) => (r.ok ? r.json() : { requirements: [] }))
       .catch(() => ({ requirements: [] })),
+    fetchCurrentVendorCapabilities(),
   ]);
 
   if (matchesRes.error) throw matchesRes.error;
@@ -667,7 +671,8 @@ export async function fetchMatchesForCandidate(params: {
       (m) =>
         m.requirements &&
         !isRequirementSoftDeleted(m.requirements) &&
-        m.requirements.status === 'open'
+        m.requirements.status === 'open' &&
+        (!capabilities || matchesVendorCapabilities(m.requirements, capabilities))
     );
     const sortedFallback = [...activeFallback].sort((a, b) => b.final_score - a.final_score);
     return {
@@ -686,6 +691,7 @@ export async function fetchMatchesForCandidate(params: {
   const seenIds = new Set<string>();
   for (const r of [...dbRequirements, ...catalogRequirements]) {
     if (!r || !r.id || seenIds.has(r.id)) continue;
+    if (capabilities && !matchesVendorCapabilities(r, capabilities)) continue;
     if (isRequirementSoftDeleted(r)) continue;
     if (r.status !== 'open') continue;
     const notesStr = String((r as unknown as Record<string, unknown>).notes || '');

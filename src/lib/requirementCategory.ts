@@ -4,6 +4,11 @@
  */
 export type RequirementCategory = 'it' | 'non_it';
 
+export function getSavedRequirementCategory(currency?: string | null): RequirementCategory | null {
+  const category = /\|cat=(it|non_it)(?:\||$)/.exec(currency || '')?.[1];
+  return category === 'it' || category === 'non_it' ? category : null;
+}
+
 const IT_TITLE =
   /\b(develop(er|ment)?|engineer(ing)?|programmer|software|devops|devsecops|sre|cloud|architect|data\s*(scien(ce|tist)|analyst|engineer|model|platform|lakehouse)|analytics|machine learning|ml\b|ai\b|qa\b|sdet|tester|testing|automation|java|python|\.net|dotnet|node|react|angular|vue|full[\s-]?stack|front[\s-]?end|back[\s-]?end|mobile|android|ios|flutter|salesforce|sap|abap|oracle|servicenow|workday|mainframe|cobol|database|dba|sql|etl|bi\b|power\s*bi|tableau|network|security|cyber|infosec|identity|access management|iam|sysadmin|system administrator|it support|helpdesk|scrum master|product owner|business analyst|u[ix][\s/]?u[ix]|user experience|technical|technology|tech lead|blockchain|embedded|firmware|vlsi|platform|reliability|site reliability|confluent|flink|kafka|infrastructure)\b/i;
 
@@ -20,8 +25,8 @@ export function classifyRequirement(req: {
   description?: string | null;
 }): RequirementCategory {
   // Explicit category chosen on the requirement form wins over any inference.
-  const explicitCat = /\|cat=(it|non_it)(?:\||$)/.exec(String((req as { currency?: string }).currency || ''));
-  if (explicitCat) return explicitCat[1] as RequirementCategory;
+  const explicitCat = getSavedRequirementCategory(req.currency);
+  if (explicitCat) return explicitCat;
   const title = req.title || '';
   const skills = Array.isArray(req.skills) ? req.skills.join(' ') : '';
 

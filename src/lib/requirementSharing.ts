@@ -188,7 +188,7 @@ export function buildSanitizedWhatsAppMessage(params: {
       `• *Experience:* ${expRange}`,
       `• *Openings:* ${requirement.openings}`,
       `• *Mandatory Skills:* ${topSkills}`,
-      `• *Vendor Budget:* ${budgetLine}`,
+      `• *Budget:* ${budgetLine}`,
       `• *Submission SLA:* Within ${effectiveSla} hours`,
       ``,
       `👉 *Acknowledge & Submit Candidate Profiles in HireNestOS:*`,

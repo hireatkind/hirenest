@@ -698,7 +698,7 @@ export const RequirementFormModal: React.FC<{
             : 'Requirement created',
         description: savedReq.wasDuplicatePrevented
           ? `An identical active requirement (${savedReq.title}) already exists for this client and location. Linked to canonical ID ${savedReq.id.slice(0, 8).toUpperCase()}.`
-          : `${savedReq.title} · ${liveBudgetPreview.formatted}{budgetGstSuffix({budgetTax: budgetTax || null, commercial: commercial ? JSON.stringify(commercial) : null})}${
+          : `${savedReq.title} · ${liveBudgetPreview.formatted}${budgetGstSuffix({budgetTax: budgetTax || null, commercial: commercial ? JSON.stringify(commercial) : null})}${
               parsedInternalBudgetNum !== null
                 ? ` (Internal: ${formatBudgetDisplay({ budgetMode: 'fixed', budgetUnit, budgetMin: parsedInternalBudgetNum, budgetMax: parsedInternalBudgetNum, baseCurrency: 'INR' }).formatted})`
                 : ''

@@ -563,7 +563,7 @@ export const ClientRequirementsPage: React.FC = () => {
                   <th>Title</th>
                   <th>Status</th>
                   <th>Location &amp; mode</th>
-                  <th className="text-right">Vendor budget</th>
+                  <th className="text-right">Budget</th>
                   <th>Created</th>
                   {isManager && <th className="text-right">Actions</th>}
                 </tr>
@@ -975,7 +975,7 @@ export const ClientRequirementDetailPage: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                   <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-3">
                     <div className="text-[12px] font-medium uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
-                      Vendor-visible budget
+                      Budget
                     </div>
                     <div className="mt-1 font-mono tabular-nums text-[15px] font-semibold text-[var(--text-primary)]">
                       {budgetInfo.formatted}
@@ -1005,7 +1005,7 @@ export const ClientRequirementDetailPage: React.FC = () => {
               <dd><RequirementStatusBadge status={req.status} /></dd>
             </div>
             <div className="py-2 flex justify-between gap-2">
-              <dt className="text-[12px] text-[var(--text-secondary)]">Vendor budget</dt>
+              <dt className="text-[12px] text-[var(--text-secondary)]">Budget</dt>
               <dd className="text-right">
                 <div className="font-mono tabular-nums font-medium text-[var(--text-primary)]">
                   {budgetInfo.formatted}
