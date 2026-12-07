@@ -1,7 +1,8 @@
 import React from "react";
-import { Input, Select } from "../ui/kit";
+import { Input, Select, Textarea } from "../ui/kit";
 import {
   NOTICE_OPTIONS,
+  requiresExpectedCtcReason,
   type OnboardingDetails,
   type RegistrationKind,
 } from "../../lib/onboarding";
@@ -112,6 +113,18 @@ export function OnboardingFields({
                   "expected_ctc",
                   "Expected annual CTC (optional)",
                   "number",
+                )}
+                {(requiresExpectedCtcReason(value) || Boolean(value.expected_ctc_reason)) && (
+                  <div className="space-y-1 sm:col-span-2">
+                    <Textarea
+                      label={`Reason for expected CTC increase${requiresExpectedCtcReason(value) ? ' (required)' : ''}`}
+                      value={value.expected_ctc_reason || ''}
+                      onChange={(e) => set('expected_ctc_reason', e.target.value)}
+                      required={requiresExpectedCtcReason(value)}
+                      rows={3}
+                    />
+                    <p className="text-[12px] text-[var(--text-secondary)]">An increase above 45% needs an explanation. Enter current and expected annual CTC in the same units.</p>
+                  </div>
                 )}
                 <Select
                   label="Notice period"

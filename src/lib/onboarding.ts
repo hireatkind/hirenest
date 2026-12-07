@@ -15,6 +15,7 @@ export interface OnboardingDetails {
   employment_type: string;
   current_ctc: string;
   expected_ctc: string;
+  expected_ctc_reason: string;
   notice_period: string;
   last_working_day: string;
   expected_joining_date: string;
@@ -40,6 +41,7 @@ export const emptyOnboarding: OnboardingDetails = {
   employment_type: "FTE",
   current_ctc: "",
   expected_ctc: "",
+  expected_ctc_reason: "",
   notice_period: "",
   last_working_day: "",
   expected_joining_date: "",
@@ -82,6 +84,7 @@ export function cleanOnboarding(d: OnboardingDetails, kind: RegistrationKind) {
       for (const key of [
         "current_ctc",
         "expected_ctc",
+        "expected_ctc_reason",
         "notice_period",
         "last_working_day",
       ])
@@ -93,6 +96,7 @@ export function cleanOnboarding(d: OnboardingDetails, kind: RegistrationKind) {
       "employment_type",
       "current_ctc",
       "expected_ctc",
+      "expected_ctc_reason",
       "notice_period",
       "last_working_day",
       "expected_joining_date",
@@ -148,4 +152,14 @@ export function validateCandidateEmployment(d: OnboardingDetails) {
     if (d[key] && (!Number.isFinite(Number(d[key])) || Number(d[key]) < 0)) throw new Error('Salary and rates must be non-negative numbers.');
   }
   if (d.employment_type === 'FTE' && d.notice_period === 'serving' && !d.last_working_day) throw new Error('Enter the last working day when serving notice.');
+  if (requiresExpectedCtcReason(d) && !d.expected_ctc_reason?.trim()) {
+    throw new Error('Expected CTC is more than 45% above current CTC. Enter a reason in the salary increase field.');
+  }
+}
+
+export function requiresExpectedCtcReason(d: OnboardingDetails): boolean {
+  const current = Number(d.current_ctc);
+  const expected = Number(d.expected_ctc);
+  return d.employment_type === 'FTE' && Number.isFinite(current) && current > 0
+    && Number.isFinite(expected) && expected > Math.round((current * 1.45 + Number.EPSILON) * 100) / 100;
 }
