@@ -21,7 +21,13 @@ test('bulk import defers only matching, retains validation and restores trigger 
  if c->>'name'='invalid' then raise exception 'Validation failed';end if;
  insert into public.candidates values((c->>'id')::uuid,c->>'name');
  return jsonb_build_object('status','created','candidate_id',c->>'id');end$$;`);
+ await db.exec(`create function public.trg_fn_recompute_matches_on_candidate() returns trigger language plpgsql as $$begin perform private.recompute_for_candidate(new.id);return null;end$$;
+ create trigger trg_recompute_matches_on_candidate after insert or update of full_name on public.candidates for each row execute function public.trg_fn_recompute_matches_on_candidate();`);
  await db.exec(await readFile(new URL('../supabase/47_bulk_import_timeout_repair.sql',import.meta.url),'utf8'));
+ const repair=await readFile(new URL('../supabase/48_bulk_import_secondary_trigger_guard.sql',import.meta.url),'utf8');
+ await db.exec(repair);
+ await db.exec(repair); // Re-running the repair is safe.
+
  const id='10000000-0000-0000-0000-000000000001';
  await assert.rejects(db.query(`select public.create_candidate_for_bulk($1,'{}')`,[JSON.stringify({id,name:'Candidate'})]),/Sign in/);
  await db.query(`select set_config('test.user',$1,false)`,[id]);
@@ -29,7 +35,7 @@ test('bulk import defers only matching, retains validation and restores trigger 
  assert.equal((await db.query('select count(*)::int as n from public.candidates')).rows[0].n,1);
  assert.equal((await db.query('select count(*)::int as n from public.match_calls')).rows[0].n,0);
  await db.exec(`insert into public.candidates values('20000000-0000-0000-0000-000000000002','Normal');`);
- assert.equal((await db.query('select count(*)::int as n from public.match_calls')).rows[0].n,1);
+ assert.equal((await db.query('select count(*)::int as n from public.match_calls')).rows[0].n,2);
  await assert.rejects(db.query(`select public.create_candidate_for_bulk($1,'{}')`,[JSON.stringify({id,name:'invalid'})]),/Validation failed/);
  const rid='30000000-0000-0000-0000-000000000003';
  await db.query(`insert into public.requirements values($1,'open',now())`,[rid]);
