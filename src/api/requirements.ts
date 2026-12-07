@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import type { ContractRequirementQuote } from '../lib/contractRequirementBudget';
 import { getVendorPreviewOrgId } from '../auth/organizationPreview';
 import { matchesVendorCapabilities, type VendorRequirementCapabilities } from '../lib/vendorRequirementEligibility';
 import {
@@ -687,10 +688,36 @@ export interface CreateRequirementInput {
   currency: string;
   submission_sla_hours: number;
   vendor_charge_pct?: number | null;
+  clientContractQuote?: ContractRequirementQuote | null;
   sourceRef?: string;
 }
 
 export type UpdateRequirementInput = Omit<CreateRequirementInput, 'client_org_id'>;
+
+export async function fetchClientContractQuotes(requirementIds: string[]) {
+  const { data, error } = await supabase
+    .from('requirement_contract_quotes')
+    .select('requirement_id, unit, mode, minimum, maximum')
+    .in('requirement_id', requirementIds);
+  if (error) throw error;
+  return Object.fromEntries((data || []).map((row) => [row.requirement_id, row])) as Record<
+    string, ContractRequirementQuote
+  >;
+}
+
+async function saveClientContractRequirement(
+  fields: Record<string, unknown>,
+  quote: ContractRequirementQuote | null,
+  requirementId?: string,
+): Promise<Requirement> {
+  const { data, error } = await supabase.rpc('save_client_contract_requirement', {
+    p_fields: fields,
+    p_quote: quote,
+    p_requirement_id: requirementId ?? null,
+  }).single();
+  if (error) throw error;
+  return data as Requirement;
+}
 
 async function createRequirementViaBackend(
   input: Record<string, unknown>
@@ -889,23 +916,22 @@ export async function createRequirement(
       vendor_charge_pct: input.employment_type === 'full_time' ? (input.vendor_charge_pct ?? null) : null,
     };
 
-    let { data, error } = await supabase
-      .from('requirements')
-      .insert(insertPayload)
-      .select('*, organizations:client_org_id(id, name)')
-      .single();
+    let created: Requirement;
+    if (input.clientContractQuote !== undefined) {
+      created = await saveClientContractRequirement(insertPayload, input.clientContractQuote);
+    } else {
+      const { data, error } = await supabase
+        .from('requirements')
+        .insert(insertPayload)
+        .select('*, organizations:client_org_id(id, name)')
+        .single();
 
-    // Fallback to backend creation endpoint if client RLS or table privilege rejected direct insert
-    if (error) {
-      const backendCreated = await createRequirementViaBackend(insertPayload);
-      if (backendCreated) {
-        data = backendCreated;
-        error = null;
-      }
+      // Fallback uses the caller's existing permissions.
+      const saved = error ? await createRequirementViaBackend(insertPayload) : data;
+      if (!saved) throw error;
+      created = { ...(saved as Requirement), currency: saved.currency ?? input.currency };
     }
-
-    if (error) throw error;
-    const created = { ...(data as Requirement), currency: input.currency };
+    const savedMeta = parseRequirementMeta(created);
 
     if (input.employment_type === 'full_time' && input.vendor_charge_pct != null) {
       // Fire-and-forget — don't block create on vendor_charge_pct sync
@@ -915,7 +941,7 @@ export async function createRequirement(
       created.vendor_charge_pct = input.vendor_charge_pct;
     }
 
-    saveRequirementExtendedCache(created.id, inputMeta);
+    saveRequirementExtendedCache(created.id, savedMeta);
 
     // 5. Commit canonical requirement to server idempotency registry (non-blocking)
     void fetch('/api/requirements/idempotent-guard', {
@@ -925,8 +951,8 @@ export async function createRequirement(
         title: input.title,
         skills: input.skills,
         client_org_id: input.client_org_id,
-        mappedClientOrgId: inputMeta.mappedClientOrgId,
-        isClientMapped: inputMeta.isClientMapped,
+        mappedClientOrgId: savedMeta.mappedClientOrgId,
+        isClientMapped: savedMeta.isClientMapped,
         location: input.location,
         work_mode: input.work_mode,
         sourceRef: input.sourceRef,
@@ -937,12 +963,12 @@ export async function createRequirement(
     // Fire-and-forget syncs — don't block return
     void syncRequirementMappingWithBackend({
       requirementId: created.id,
-      isClientMapped: inputMeta.isClientMapped,
-      mappedClientOrgId: inputMeta.mappedClientOrgId,
-      budgetUnit: inputMeta.budgetUnit,
-      budgetMode: inputMeta.budgetMode,
-      budgetMin: inputMeta.budgetMin,
-      budgetMax: inputMeta.budgetMax,
+      isClientMapped: savedMeta.isClientMapped,
+      mappedClientOrgId: savedMeta.mappedClientOrgId,
+      budgetUnit: savedMeta.budgetUnit,
+      budgetMode: savedMeta.budgetMode,
+      budgetMin: savedMeta.budgetMin,
+      budgetMax: savedMeta.budgetMax,
     });
     void syncRequirementsCatalogWithBackend([created]);
     return { ...created, wasDuplicatePrevented: false };
@@ -1241,8 +1267,7 @@ export async function updateRequirement(
   id: string,
   input: UpdateRequirementInput
 ): Promise<Requirement> {
-  const inputMeta = parseRequirementMeta(input.currency, input.vendor_visible_budget);
-
+  const vendorFee = input.employment_type === 'full_time' ? (input.vendor_charge_pct ?? null) : null;
   const baseFields: Record<string, unknown> = {
     title: input.title,
     description: input.description,
@@ -1256,54 +1281,42 @@ export async function updateRequirement(
     vendor_visible_budget: input.vendor_visible_budget,
     currency: input.currency,
     submission_sla_hours: input.submission_sla_hours,
-    // Always include vendor_charge_pct in the primary update (null for non-FTE)
-    vendor_charge_pct: input.vendor_charge_pct ?? null,
+    vendor_charge_pct: vendorFee,
   };
 
-  let { data, error } = await supabase
-    .from('requirements')
-    .update(baseFields)
-    .eq('id', id)
-    .select('*')
-    .single();
+  let updated: Requirement;
+  if (input.clientContractQuote !== undefined) {
+    updated = await saveClientContractRequirement(baseFields, input.clientContractQuote, id);
+  } else {
+    const { data, error } = await supabase
+      .from('requirements')
+      .update(baseFields)
+      .eq('id', id)
+      .select('*')
+      .single();
 
-  // Fallback to backend update endpoint if client RLS or column privilege rejected direct update
-  if (error) {
-    const backendUpdated = await updateRequirementViaBackend(id, {
-      ...baseFields,
-      vendor_charge_pct: input.vendor_charge_pct ?? null,
-    });
-    if (backendUpdated) {
-      data = backendUpdated;
-      error = null;
+    const saved = error ? await updateRequirementViaBackend(id, baseFields) : data;
+    if (!saved) throw error;
+    updated = { ...(saved as Requirement), currency: saved.currency ?? input.currency };
+
+    if (input.vendor_charge_pct !== undefined) {
+      void updateRequirementViaBackend(id, { vendor_charge_pct: vendorFee });
+      updated.vendor_charge_pct = vendorFee;
     }
   }
 
-  if (error) throw error;
-
-  // Always use backend (service-role) to persist vendor_charge_pct — fire-and-forget
-  if (input.vendor_charge_pct !== undefined) {
-    void updateRequirementViaBackend(id, {
-      vendor_charge_pct: input.vendor_charge_pct,
-    });
-    // Patch value in memory immediately so UI shows correct value
-    if (data) {
-      (data as Requirement).vendor_charge_pct = input.vendor_charge_pct;
-    }
-  }
-
-  const updated = { ...(data as Requirement), currency: input.currency };
-  saveRequirementExtendedCache(updated.id, inputMeta);
+  const savedMeta = parseRequirementMeta(updated);
+  saveRequirementExtendedCache(updated.id, savedMeta);
 
   // Fire-and-forget backend syncs — do NOT await, they should not block the UI
   void syncRequirementMappingWithBackend({
     requirementId: updated.id,
-    isClientMapped: inputMeta.isClientMapped,
-    mappedClientOrgId: inputMeta.mappedClientOrgId,
-    budgetUnit: inputMeta.budgetUnit,
-    budgetMode: inputMeta.budgetMode,
-    budgetMin: inputMeta.budgetMin,
-    budgetMax: inputMeta.budgetMax,
+    isClientMapped: savedMeta.isClientMapped,
+    mappedClientOrgId: savedMeta.mappedClientOrgId,
+    budgetUnit: savedMeta.budgetUnit,
+    budgetMode: savedMeta.budgetMode,
+    budgetMin: savedMeta.budgetMin,
+    budgetMax: savedMeta.budgetMax,
   });
   void syncRequirementsCatalogWithBackend([updated]);
   return updated;

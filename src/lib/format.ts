@@ -1,6 +1,7 @@
 import { format, differenceInMinutes, differenceInHours, parseISO } from 'date-fns';
 import type { SubmissionStage, InterviewRound, RequirementStatus, AppRole, Requirement } from '../types/db';
 import { readCommercial } from './vendorCommercials';
+import { usesContractBudgetQuote, type ContractRequirementQuote } from './contractRequirementBudget';
 import {
   parseRequirementMeta,
   formatBudgetDisplay,
@@ -133,7 +134,8 @@ export function formatFinancialAmount(
 }
 
 export function formatRequirementBudgetWithSubtitle(
-  req: Pick<Requirement, 'currency' | 'vendor_visible_budget' | 'client_org_id'> & { id?: string; employment_type?: string | null }
+  req: Pick<Requirement, 'currency' | 'vendor_visible_budget' | 'client_org_id'> & { id?: string; employment_type?: string | null },
+  clientQuote?: ContractRequirementQuote,
 ): {
   formatted: string;
   subtitle: string | null;
@@ -148,11 +150,13 @@ export function formatRequirementBudgetWithSubtitle(
     inferredUnit = req.employment_type === 'contract' || req.employment_type === 'contract_to_hire'
       ? 'LPM' : 'LPA';
   }
+  const quote = clientQuote?.unit === inferredUnit
+    && usesContractBudgetQuote(req.employment_type, inferredUnit, meta.baseCurrency) ? clientQuote : undefined;
   const display = formatBudgetDisplay({
-    budgetMode: meta.budgetMode,
+    budgetMode: quote?.mode ?? meta.budgetMode,
     budgetUnit: inferredUnit,
-    budgetMin: meta.budgetMin,
-    budgetMax: meta.budgetMax,
+    budgetMin: quote?.minimum ?? meta.budgetMin,
+    budgetMax: quote?.maximum ?? meta.budgetMax,
     baseCurrency: meta.baseCurrency,
     workingDaysPerMonth: meta.workingDaysPerMonth,
   });

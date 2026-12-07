@@ -50,6 +50,7 @@ import {
 import {
   fetchRequirements,
   fetchRequirementById,
+  fetchClientContractQuotes,
   publishClientRequirement,
   setRequirementStatus,
   softDeleteRequirement,
@@ -67,9 +68,11 @@ import { fetchPlatformSettings } from '../../api/admin';
 import { useAuth } from '../../auth/AuthProvider';
 import {
   detectDuplicateRequirementGroups,
+  parseRequirementMeta,
   type DuplicateRequirementGroup,
 } from '../../lib/enterpriseLifecycle';
 import { mapSupabaseError } from '../../lib/errors';
+import { usesContractBudgetQuote } from '../../lib/contractRequirementBudget';
 import {
   ROUND_LABELS,
   formatFinancialAmount,
@@ -378,6 +381,15 @@ export const ClientRequirementsPage: React.FC = () => {
   });
 
   const rows = data?.data || [];
+  const contractIds = rows.filter((req) => {
+    const meta = parseRequirementMeta(req);
+    return usesContractBudgetQuote(req.employment_type, meta.budgetUnit, meta.baseCurrency);
+  }).map((req) => req.id);
+  const { data: clientQuotes } = useQuery({
+    queryKey: ['client_contract_budget_quotes', profile?.org_id, contractIds],
+    queryFn: () => fetchClientContractQuotes(contractIds),
+    enabled: contractIds.length > 0,
+  });
   const duplicateGroups = useMemo(
     () => detectDuplicateRequirementGroups(rows),
     [rows]
@@ -570,7 +582,7 @@ export const ClientRequirementsPage: React.FC = () => {
               </thead>
               <tbody>
                 {rows.map((req) => {
-                  const budgetInfo = formatRequirementBudgetWithSubtitle(req);
+                  const budgetInfo = formatRequirementBudgetWithSubtitle(req, clientQuotes?.[req.id]);
                   const shortId = req.id.replace(/-/g, '').slice(0, 8).toUpperCase();
                   return (
                     <tr
@@ -834,6 +846,15 @@ export const ClientRequirementDetailPage: React.FC = () => {
 
 
 
+  const requirementMeta = parseRequirementMeta(req);
+  const { data: clientQuotes } = useQuery({
+    queryKey: ['client_contract_budget_quotes', profile?.org_id, [id]],
+    queryFn: () => fetchClientContractQuotes([id!]),
+    enabled: Boolean(id) && usesContractBudgetQuote(
+      req?.employment_type, requirementMeta.budgetUnit, requirementMeta.baseCurrency,
+    ),
+  });
+
   if (isLoading) return <TableSkeleton rows={4} cols={4} />;
   if (!req) {
     return (
@@ -844,7 +865,7 @@ export const ClientRequirementDetailPage: React.FC = () => {
     );
   }
 
-  const budgetInfo = formatRequirementBudgetWithSubtitle(req);
+  const budgetInfo = formatRequirementBudgetWithSubtitle(req, clientQuotes?.[req.id]);
 
   const allowedActions: Array<{ to: RequirementStatus; label: string }> = [];
   if (isManager) {
@@ -961,9 +982,6 @@ export const ClientRequirementDetailPage: React.FC = () => {
                     <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
                       Requirement budget
                     </h3>
-                    <p className="text-[12px] text-[var(--text-secondary)]">
-                      Budget available for vendor sourcing.
-                    </p>
                   </div>
                   {isManager && (
                     <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>

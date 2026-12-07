@@ -2537,11 +2537,11 @@ export const HqRequirementDetailPage: React.FC = () => {
               </span>
             </div>
             <VendorCommercialSummary requirement={req} factRow />
-            {!parseRequirementMeta(req).commercial && req.vendor_charge_pct != null && (
+            {req.employment_type === 'full_time' && !parseRequirementMeta(req).commercial && req.vendor_charge_pct != null && (
               <div className="py-2 flex justify-between gap-2">
                 <span className="text-[var(--text-secondary)]">Vendor service fee</span>
                 <span className="font-mono tabular-nums font-medium text-[var(--text-primary)]">
-                  {req.vendor_charge_pct}%{req.employment_type === 'full_time' ? ' of CTC' : ''}
+                  {req.vendor_charge_pct}% of CTC
                 </span>
               </div>
             )}

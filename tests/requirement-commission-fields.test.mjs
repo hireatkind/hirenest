@@ -35,6 +35,22 @@ test('client fixed fee shows the entered amount to vendors without applying an i
   assert.match(html, /Vendor service fee \(INR\)/);
   assert.doesNotMatch(html, /HireNest|Total service charge/);
   const currency = encodeRequirementMetaToCurrency({ isClientMapped: true, commercial: JSON.stringify(value) });
-  const fee = renderToStaticMarkup(React.createElement(VendorCommercialSummary, { requirement: { currency } }));
+  const fee = renderToStaticMarkup(React.createElement(VendorCommercialSummary, { requirement: { currency, employment_type: 'full_time' } }));
   assert.match(fee, /INR 8,000 \+ GST \(18%\)/);
+});
+
+test('contract and contract-to-hire display payment terms without stale service fees', async () => {
+  const { VendorPaymentTermsCard } = await import('../src/components/domain/VendorCommercialSummary.tsx');
+  for (const employment_type of ['contract', 'contract_to_hire', 'part_time']) {
+    for (const commercial of [JSON.stringify(quote), null]) {
+      const currency = encodeRequirementMetaToCurrency({
+        isClientMapped: true, commercial, paymentTerms: 'Net45',
+      });
+      const requirement = { employment_type, currency, vendor_charge_pct: 8.33 };
+      assert.equal(renderToStaticMarkup(React.createElement(VendorCommercialSummary, { requirement })), '');
+      const html = renderToStaticMarkup(React.createElement(VendorPaymentTermsCard, { requirement }));
+      assert.match(html, /Net45/);
+      assert.doesNotMatch(html, /Vendor service fee|8\.33%|4\.165%/);
+    }
+  }
 });

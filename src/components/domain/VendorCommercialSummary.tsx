@@ -4,6 +4,7 @@ import { readCommercial, splitCharge } from '../../lib/vendorCommercials';
 import type { Requirement } from '../../types/db';
 /** Public commercial presentation: the vendor's agreed fee only. */
 export function VendorCommercialSummary({ requirement, compact = false, factRow = false }: { requirement: Requirement; compact?: boolean; factRow?: boolean }) {
+  if (requirement.employment_type !== 'full_time') return null;
   const meta = parseRequirementMeta(requirement);
   const config = readCommercial(meta.commercial);
   if (!config) return null;
@@ -21,14 +22,16 @@ export function VendorCommercialSummary({ requirement, compact = false, factRow 
 
 export function VendorPaymentTermsCard({ requirement }: { requirement: Requirement }) {
   const meta = parseRequirementMeta(requirement);
-  const hasCommercial = Boolean(readCommercial(meta.commercial));
-  if (!meta.paymentTerms && !hasCommercial && requirement.vendor_charge_pct == null) return null;
+  const isFte = requirement.employment_type === 'full_time';
+  const hasCommercial = isFte && Boolean(readCommercial(meta.commercial));
+  const legacyFee = isFte ? requirement.vendor_charge_pct : null;
+  if (!meta.paymentTerms && !hasCommercial && legacyFee == null) return null;
   return <section className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 space-y-2">
     <h3 className="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">Payment terms &amp; notes</h3>
     <dl className="divide-y divide-[var(--border)]">
-      {hasCommercial ? <VendorCommercialSummary requirement={requirement} factRow /> : requirement.vendor_charge_pct != null ? <div className="flex justify-between gap-3 py-2">
+      {hasCommercial ? <VendorCommercialSummary requirement={requirement} factRow /> : legacyFee != null ? <div className="flex justify-between gap-3 py-2">
         <dt className="text-sm text-[var(--text-secondary)]">Vendor service fee</dt>
-        <dd className="text-right font-mono font-semibold">{requirement.vendor_charge_pct}%{requirement.employment_type === 'full_time' ? ' of CTC' : ''}</dd>
+        <dd className="text-right font-mono font-semibold">{legacyFee}% of CTC</dd>
       </div> : null}
       {meta.paymentTerms && <div className="flex items-start justify-between gap-3 py-2">
         <dt className="text-sm text-[var(--text-secondary)]">Payment terms</dt>

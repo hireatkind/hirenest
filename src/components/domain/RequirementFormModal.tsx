@@ -2,6 +2,8 @@ import { RequirementCommissionFields, canConfigureRequirementCommission } from '
 import { VendorCommercialSummary } from './VendorCommercialSummary';
 import { readCommercial, validateCommercial, type VendorCommercial } from '../../lib/vendorCommercials';
 import React, { useState, useEffect, useRef } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { usesContractBudgetQuote } from '../../lib/contractRequirementBudget';
 import { ShieldCheck, X, Plus, ChevronDown, Check } from 'lucide-react';
 import { classifyRequirement } from '../../lib/requirementCategory';
 import { hasBgvRequired } from './RequirementRibbon';
@@ -25,6 +27,7 @@ import {
 import { AiSuggestionBanner, Phase2ComingSoonCard } from './DomainBadges';
 import {
   createRequirement,
+  fetchClientContractQuotes,
   updateRequirement,
   upsertRequirementFinancials,
   upsertRequirementMargins,
@@ -108,12 +111,29 @@ export const RequirementFormModal: React.FC<{
   initialMargins,
 }) => {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const isEditing = Boolean(initialRequirement);
   const isHq = role === 'admin' || role === 'recruiter';
   const isAdmin = role === 'admin';
 
   const initialMeta = parseRequirementMeta(initialRequirement);
-  const [commercial, setCommercial] = useState<VendorCommercial | null>(() => readCommercial(initialMeta.commercial));
+  const requirementId = initialRequirement?.id;
+  const initialQuoteUnit = initialMeta.budgetUnit;
+  const loadClientQuote = role === 'client_manager' && Boolean(requirementId)
+    && usesContractBudgetQuote(initialRequirement?.employment_type, initialQuoteUnit, initialMeta.baseCurrency);
+  const quoteQuery = useQuery({
+    queryKey: ['client_contract_budget_quotes', userOrgId, [requirementId]],
+    queryFn: () => fetchClientContractQuotes([requirementId!]),
+    enabled: open && loadClientQuote,
+  });
+  const waitingOnQuote = loadClientQuote && !quoteQuery.data;
+  const storedQuote = requirementId ? quoteQuery.data?.[requirementId] : undefined;
+  const clientQuote = loadClientQuote && storedQuote?.unit === initialQuoteUnit ? storedQuote : undefined;
+  const initialFte = initialRequirement?.employment_type === 'full_time';
+  const initialLegacyFee = initialFte ? initialRequirement?.vendor_charge_pct : null;
+  const [commercial, setCommercial] = useState<VendorCommercial | null>(() =>
+    initialFte ? readCommercial(initialMeta.commercial) : null
+  );
   const [budgetTax, setBudgetTax] = useState<'inclusive' | 'exclusive' | ''>(initialMeta.budgetTax || '');
 
   // Controlled state for all requirement fields (ensuring every input/textarea/select accepts typing reliably)
@@ -258,7 +278,7 @@ export const RequirementFormModal: React.FC<{
   const initializedSessionRef = useRef<string | null>(null);
   const financialsTouchedRef = useRef<boolean>(false);
   const marginsTouchedRef = useRef<boolean>(false);
-  const savedRequirementRef = useRef<Requirement | null>(null);
+  const savedRequirementRef = useRef<{ id: string; hasClientQuote: boolean } | null>(null);
 
   const [aiSkillSuggestions, setAiSkillSuggestions] = useState<string[]>([]);
   const [aiImprovedJd, setAiImprovedJd] = useState<string | null>(null);
@@ -279,6 +299,8 @@ export const RequirementFormModal: React.FC<{
       savedRequirementRef.current = null;
       return;
     }
+
+    if (waitingOnQuote) return;
 
     const sessionKey = initialRequirement?.id ? `edit:${initialRequirement.id}` : 'create';
     if (initializedSessionRef.current === sessionKey) {
@@ -322,11 +344,11 @@ export const RequirementFormModal: React.FC<{
     setLocation(initialRequirement?.location || '');
     setWorkMode(initialRequirement?.work_mode || 'hybrid');
     setEmploymentType(initialRequirement?.employment_type || 'full_time');
-    setCommercial(readCommercial(parsed.commercial));
-    setBudgetTax(parsed.budgetTax || '');
-    setVendorChargePct(
-      initialRequirement?.vendor_charge_pct != null ? String(initialRequirement.vendor_charge_pct) : ''
-    );
+    setCommercial(initialFte ? readCommercial(parsed.commercial) : null);
+    setBudgetTax(parsed.budgetTax
+      || (initialRequirement?.employment_type !== 'full_time' ? readCommercial(parsed.commercial)?.tax : null)
+      || '');
+    setVendorChargePct(initialLegacyFee != null ? String(initialLegacyFee) : '');
     const feeVendor = initialRequirement?.vendor_charge_pct;
     const feeMargin = initialMargins?.platform_margin;
     setTotalClientFeePct(
@@ -357,22 +379,12 @@ export const RequirementFormModal: React.FC<{
 
     setIsClientMapped(isHq ? (initialRequirement ? parsed.isClientMapped : true) : true);
     setPublishForVendors(true);
-    setBudgetMode(initialRequirement ? parsed.budgetMode || 'range' : 'range');
+    setBudgetMode(clientQuote?.mode ?? (initialRequirement ? parsed.budgetMode : 'range'));
     setBudgetUnit(parsed.budgetUnit || 'LPA');
-    setBudgetMinInput(
-      parsed.budgetMin !== null && parsed.budgetMin !== undefined
-        ? String(parsed.budgetMin)
-        : initialRequirement
-          ? ''
-          : '12'
-    );
-    setBudgetMaxInput(
-      parsed.budgetMax !== null && parsed.budgetMax !== undefined
-        ? String(parsed.budgetMax)
-        : initialRequirement
-          ? ''
-          : '15'
-    );
+    const startingMinimum = clientQuote?.minimum ?? parsed.budgetMin;
+    const startingMaximum = clientQuote?.maximum ?? parsed.budgetMax;
+    setBudgetMinInput(startingMinimum != null ? String(startingMinimum) : initialRequirement ? '' : '12');
+    setBudgetMaxInput(startingMaximum != null ? String(startingMaximum) : initialRequirement ? '' : '15');
 
     setActualClientBudgetInput(
       initialFinancials?.actual_client_budget !== null &&
@@ -433,7 +445,7 @@ export const RequirementFormModal: React.FC<{
         setMarginTypeInput(initialMargins.margin_type);
       }
     }
-  }, [open, initialRequirement, initialMargins]);
+  }, [open, initialRequirement, initialMargins, initialFte, initialLegacyFee, waitingOnQuote, clientQuote]);
 
   const parsedMinNum =
     budgetMinInput.trim() !== '' && !Number.isNaN(Number(budgetMinInput))
@@ -445,6 +457,9 @@ export const RequirementFormModal: React.FC<{
       : budgetMaxInput.trim() !== '' && !Number.isNaN(Number(budgetMaxInput))
         ? Number(budgetMaxInput)
         : null;
+
+  const isFte = employmentType === 'full_time';
+  const activeCommercial = isFte ? commercial : null;
 
   const liveBudgetPreview = formatBudgetDisplay({
     budgetMode,
@@ -533,6 +548,24 @@ export const RequirementFormModal: React.FC<{
     setFieldErrors({});
 
     const values = validation.data;
+    if (waitingOnQuote) return;
+
+    const quoteBudgetChanged = !initialRequirement
+      || initialMeta.budgetUnit !== budgetUnit
+      || initialMeta.baseCurrency !== values.currency
+      || (clientQuote?.mode ?? initialMeta.budgetMode) !== budgetMode
+      || (clientQuote?.minimum ?? initialMeta.budgetMin) !== parsedMinNum
+      || (clientQuote?.maximum ?? initialMeta.budgetMax) !== parsedMaxNum;
+    const clientContractQuote = role === 'client_manager'
+      && usesContractBudgetQuote(values.employment_type, budgetUnit, values.currency)
+      && parsedMinNum !== null && parsedMaxNum !== null
+      && (quoteBudgetChanged || !loadClientQuote)
+      ? { unit: budgetUnit, mode: budgetMode, minimum: parsedMinNum, maximum: parsedMaxNum }
+      : undefined;
+    const preservePublishedBudget = Boolean(clientQuote && !quoteBudgetChanged && loadClientQuote
+      && usesContractBudgetQuote(values.employment_type, budgetUnit, values.currency));
+    const hasClientQuote = Boolean(clientQuote || savedRequirementRef.current?.hasClientQuote);
+    const quoteUpdate = clientContractQuote ?? (hasClientQuote && !preservePublishedBudget ? null : undefined);
 
     // Must-have skills are optional: a requirement can be created without them.
     setSkillsError(null);
@@ -583,18 +616,21 @@ export const RequirementFormModal: React.FC<{
         dbClientOrgId = await ensureUnmappedClientOrg();
       }
 
-      const vendorVisibleNumeric =
-        parsedMaxNum !== null ? parsedMaxNum : parsedMinNum !== null ? parsedMinNum : null;
+      const visibleMin = clientContractQuote ? null : preservePublishedBudget ? initialMeta.budgetMin : parsedMinNum;
+      const visibleMax = clientContractQuote ? null : preservePublishedBudget ? initialMeta.budgetMax : parsedMaxNum;
+      const visibleMode = preservePublishedBudget ? initialMeta.budgetMode : budgetMode;
+      const vendorVisibleNumeric = visibleMax ?? visibleMin;
+      const legacyFee = isFte && !activeCommercial && vendorChargePct !== '' ? Number(vendorChargePct) : null;
 
-      if (commercial) validateCommercial(commercial);
+      if (activeCommercial) validateCommercial(activeCommercial);
       const encodedCurrency = encodeRequirementMetaToCurrency({
-        commercial: commercial ? JSON.stringify(commercial) : null,
+        commercial: activeCommercial ? JSON.stringify(activeCommercial) : null,
         budgetTax: budgetTax || null,
         baseCurrency: values.currency,
         budgetUnit,
-        budgetMode,
-        budgetMin: parsedMinNum,
-        budgetMax: parsedMaxNum,
+        budgetMode: visibleMode,
+        budgetMin: visibleMin,
+        budgetMax: visibleMax,
         isClientMapped,
         mappedClientOrgId: isClientMapped ? dbClientOrgId : null,
         goodToHaveSkills: goodToHave,
@@ -621,43 +657,35 @@ export const RequirementFormModal: React.FC<{
         bgvChecks.forEach((c) => saveBgvSuggestion(c));
       }
 
-      let savedReq: Requirement & { wasDuplicatePrevented?: boolean };
+      const fields = {
+        title: values.title,
+        description: values.description,
+        skills,
+        min_experience: expParsed.min,
+        max_experience: expParsed.max,
+        location: values.location,
+        work_mode: values.work_mode,
+        employment_type: values.employment_type,
+        openings: values.openings,
+        vendor_visible_budget: vendorVisibleNumeric,
+        currency: encodedCurrency,
+        submission_sla_hours: values.submission_sla_hours,
+        vendor_charge_pct: legacyFee,
+        clientContractQuote: quoteUpdate,
+      };
       const existingTargetId = initialRequirement?.id || savedRequirementRef.current?.id;
-      if (existingTargetId) {
-        savedReq = await updateRequirement(existingTargetId, {
-          title: values.title,
-          description: values.description,
-          skills,
-          min_experience: expParsed.min,
-          max_experience: expParsed.max,
-          location: values.location,
-          work_mode: values.work_mode,
-          employment_type: values.employment_type,
-          openings: values.openings,
-          vendor_visible_budget: vendorVisibleNumeric,
-          currency: encodedCurrency,
-          submission_sla_hours: values.submission_sla_hours,
-          vendor_charge_pct: commercial ? null : (values.employment_type === 'full_time' && vendorChargePct !== '' ? Number(vendorChargePct) : null),
-        });
-      } else {
-        savedReq = await createRequirement({
-          client_org_id: dbClientOrgId,
-          title: values.title,
-          description: values.description,
-          skills,
-          min_experience: expParsed.min,
-          max_experience: expParsed.max,
-          location: values.location,
-          work_mode: values.work_mode,
-          employment_type: values.employment_type,
-          openings: values.openings,
-          vendor_visible_budget: vendorVisibleNumeric,
-          currency: encodedCurrency,
-          submission_sla_hours: values.submission_sla_hours,
-          vendor_charge_pct: commercial ? null : (values.employment_type === 'full_time' && vendorChargePct !== '' ? Number(vendorChargePct) : null),
-        });
+      let savedReq: Requirement & { wasDuplicatePrevented?: boolean } = existingTargetId
+        ? await updateRequirement(existingTargetId, fields)
+        : await createRequirement({ client_org_id: dbClientOrgId, ...fields });
+      if (!savedReq.wasDuplicatePrevented) {
+        savedRequirementRef.current = {
+          id: savedReq.id,
+          hasClientQuote: quoteUpdate === undefined ? hasClientQuote : Boolean(quoteUpdate),
+        };
       }
-      savedRequirementRef.current = savedReq;
+      if (quoteUpdate !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: ['client_contract_budget_quotes', userOrgId] });
+      }
       if (!isHq && !initialRequirement) {
         await publishClientRequirement(savedReq.id);
         savedReq = {...savedReq, status: 'open'};
@@ -679,7 +707,7 @@ export const RequirementFormModal: React.FC<{
         notes: financialNotesInput.trim() || null,
       });
 
-      if (isAdmin && !commercial) {
+      if (isAdmin && !activeCommercial) {
         const marginNum =
           platformMarginInput.trim() !== '' && !Number.isNaN(Number(platformMarginInput))
             ? Number(platformMarginInput)
@@ -699,7 +727,7 @@ export const RequirementFormModal: React.FC<{
             : 'Requirement created',
         description: savedReq.wasDuplicatePrevented
           ? `An identical active requirement (${savedReq.title}) already exists for this client and location. Linked to canonical ID ${savedReq.id.slice(0, 8).toUpperCase()}.`
-          : `${savedReq.title} · ${liveBudgetPreview.formatted}${budgetGstSuffix({budgetTax: budgetTax || null, commercial: commercial ? JSON.stringify(commercial) : null})}${
+          : `${savedReq.title} · ${liveBudgetPreview.formatted}${budgetGstSuffix({budgetTax: budgetTax || null, commercial: activeCommercial ? JSON.stringify(activeCommercial) : null})}${
               parsedInternalBudgetNum !== null
                 ? ` (Internal: ${formatBudgetDisplay({ budgetMode: 'fixed', budgetUnit, budgetMin: parsedInternalBudgetNum, budgetMax: parsedInternalBudgetNum, baseCurrency: 'INR' }).formatted})`
                 : ''
@@ -728,6 +756,16 @@ export const RequirementFormModal: React.FC<{
       description="Job specification, explicit client mapping, budget unit, and SLA governance."
       maxWidth="max-w-[660px]"
     >
+      {waitingOnQuote ? (
+        <div className="flex items-center gap-2">
+          <p role="status" className="text-sm text-[var(--text-secondary)]">
+            {quoteQuery.isError ? 'Could not load the client budget.' : 'Loading client budget…'}
+          </p>
+          {quoteQuery.isError && (
+            <Button type="button" variant="outline" size="sm" onClick={() => void quoteQuery.refetch()}>Retry</Button>
+          )}
+        </div>
+      ) : (
       <form onSubmit={handleFormSubmit} className="space-y-4">
         {/* Admin / HQ Explicit Client Mapping & Vendor Sourcing Section */}
         {isHq && (
@@ -1426,16 +1464,16 @@ export const RequirementFormModal: React.FC<{
             hint="Client travel or in-office attendance rules."
           />
         </div>
-        {canConfigureRequirementCommission(role, isEditing) ? (
+        {isFte && (canConfigureRequirementCommission(role, isEditing) ? (
           <RequirementCommissionFields
             role={role}
             isEditing={isEditing}
             currency={currency}
-            legacyFee={initialRequirement?.vendor_charge_pct}
+            legacyFee={initialLegacyFee}
             value={commercial}
             onChange={setCommercial}
           />
-        ) : initialRequirement ? <VendorCommercialSummary requirement={initialRequirement} /> : null}
+        ) : initialRequirement ? <VendorCommercialSummary requirement={initialRequirement} /> : null)}
 
         {/* Budget Unit Selection (annual, monthly, or hourly) & Financial Governance */}
         <div className="pt-3 border-t border-[var(--border)] space-y-3.5">
@@ -1491,6 +1529,12 @@ export const RequirementFormModal: React.FC<{
                     key={unitCode}
                     type="button"
                     onClick={() => {
+                      if (!isEditing && role === 'client_manager' && budgetUnit === 'LPA'
+                          && usesContractBudgetQuote(employmentType, unitCode, currency)) {
+                        setBudgetMode('fixed');
+                        setBudgetMinInput('');
+                        setBudgetMaxInput('');
+                      }
                       setBudgetUnit(unitCode);
                       setBudgetError(null);
                     }}
@@ -1584,7 +1628,7 @@ export const RequirementFormModal: React.FC<{
                 Preview only
               </div>
               <div className="mt-1 font-mono tabular-nums text-[15px] leading-[20px] font-semibold text-[var(--text-primary)]">
-                {liveBudgetPreview.formatted}{budgetGstSuffix({budgetTax: budgetTax || null, commercial: commercial ? JSON.stringify(commercial) : null})}
+                {liveBudgetPreview.formatted}{budgetGstSuffix({budgetTax: budgetTax || null, commercial: activeCommercial ? JSON.stringify(activeCommercial) : null})}
               </div>
               <div className="text-[12px] leading-[16px] text-[var(--text-secondary)]">
                 {liveBudgetPreview.subtitle || BUDGET_UNIT_METADATA[budgetUnit].fullLabel}
@@ -1686,6 +1730,7 @@ export const RequirementFormModal: React.FC<{
           </Button>
         </div>
       </form>
+      )}
     </Dialog>
 
     {showUnregisteredModal && (
