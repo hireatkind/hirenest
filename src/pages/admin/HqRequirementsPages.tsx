@@ -1149,6 +1149,23 @@ export const HqRequirementDetailPage: React.FC = () => {
     enabled: Boolean(id && isAdmin),
   });
 
+  const { data: mappingClients, isLoading: mappingClientsLoading, error: mappingClientsError, refetch: reloadMappingClients } = useQuery({
+    queryKey: ['requirement_mapping_clients'],
+    queryFn: async () => {
+      const clients = [];
+      let page = 1;
+      while (true) {
+        const result = await fetchOrganizations({ type: 'client', page, pageSize: 100 });
+        clients.push(...result.data);
+        if (result.data.length < 100 || clients.length >= result.count) break;
+        page += 1;
+      }
+      return clients;
+    },
+    enabled: editOpen,
+    staleTime: 0,
+  });
+
   const { data: shares = [] } = useQuery({
     queryKey: ['requirement_shares', id],
     queryFn: () => fetchRequirementVendorShares(id!),
@@ -2625,6 +2642,10 @@ export const HqRequirementDetailPage: React.FC = () => {
         }}
         role={role}
         userOrgId={profile?.org_id || null}
+        clientOrgs={mappingClients || []}
+        clientOrgsLoading={mappingClientsLoading}
+        clientOrgsError={mappingClientsError ? mapSupabaseError(mappingClientsError) : undefined}
+        onReloadClientOrgs={() => { void reloadMappingClients(); }}
         initialRequirement={req}
         initialFinancials={financials}
         initialMargins={margins}

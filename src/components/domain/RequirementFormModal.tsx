@@ -81,6 +81,9 @@ export const RequirementFormModal: React.FC<{
   role: AppRole;
   userOrgId: string | null;
   clientOrgs?: Organization[];
+  clientOrgsLoading?: boolean;
+  clientOrgsError?: string;
+  onReloadClientOrgs?: () => void;
   defaultSlaHours?: number;
   initialRequirement?: Requirement | null;
   initialFinancials?: RequirementFinancials | null;
@@ -92,6 +95,9 @@ export const RequirementFormModal: React.FC<{
   role,
   userOrgId,
   clientOrgs = EMPTY_CLIENT_ORGS,
+  clientOrgsLoading = false,
+  clientOrgsError,
+  onReloadClientOrgs,
   defaultSlaHours = 48,
   initialRequirement,
   initialFinancials,
@@ -780,10 +786,14 @@ export const RequirementFormModal: React.FC<{
                   }}
                   error={clientMapError || fieldErrors.client_org_id}
                   options={[
-                    { value: '', label: 'Select client organization...' },
+                    { value: '', label: clientOrgsLoading ? 'Loading clients…' : 'Select client organization...' },
                     ...clientOrgs.map((o) => ({ value: o.id, label: o.name })),
                   ]}
                 />
+
+                {clientOrgsError && <p role="alert" className="text-sm text-red-600">Could not load clients: {clientOrgsError}</p>}
+                {!clientOrgsLoading && !clientOrgsError && clientOrgs.length === 0 && <p className="text-sm text-[var(--text-secondary)]">No client organisations are available to your account.</p>}
+                {onReloadClientOrgs && <Button type="button" size="sm" variant="outline" disabled={clientOrgsLoading} onClick={onReloadClientOrgs}>Refresh client list</Button>}
 
                 {/* Confidential Unregistered Vendor/Client Source & Pop-up Code (HQ Admin only) */}
                 {isHq && (
