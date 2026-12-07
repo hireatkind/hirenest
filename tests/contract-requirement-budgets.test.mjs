@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { defaultVendorBudgetForFixedQuote } from '../src/lib/contractRequirementBudget.ts';
 import { encodeRequirementMetaToCurrency, parseRequirementMeta } from '../src/lib/enterpriseLifecycle.ts';
-import { formatRequirementBudgetWithSubtitle } from '../src/lib/format.ts';
+import { formatClientRequirementBudget, formatRequirementBudgetWithSubtitle } from '../src/lib/format.ts';
 
 const clientOrg = '10000000-0000-0000-0000-000000000001';
 const otherOrg = '10000000-0000-0000-0000-000000000002';
@@ -80,6 +81,15 @@ test('contract quotes are stored privately and the published budget uses the con
     assert.equal(formatRequirementBudgetWithSubtitle(monthly).formatted, '₹1.4–1.8 LPM + GST');
     assert.equal(parseRequirementMeta(monthly).paymentTerms, 'Net45');
 
+    function assertStaffDefaultMatchesPublishedBudget(requirement, unit, actual) {
+      const saved = parseRequirementMeta(requirement);
+      assert.deepEqual(defaultVendorBudgetForFixedQuote(unit, actual), {
+        unit, mode: saved.budgetMode, minimum: saved.budgetMin, maximum: saved.budgetMax,
+      });
+    }
+
+    assertStaffDefaultMatchesPublishedBudget(monthly, 'LPM', 2);
+
     const edited = await save({
       unit: 'LPM', mode: 'fixed', minimum: 2, maximum: 2, requirementId: monthly.id,
     });
@@ -89,11 +99,14 @@ test('contract quotes are stored privately and the published budget uses the con
       unit: 'KPM', mode: 'fixed', minimum: 200, maximum: 200, employment: 'contract_to_hire',
     });
     assert.deepEqual([parseRequirementMeta(thousands).budgetMin, parseRequirementMeta(thousands).budgetMax], [140, 180]);
+    assertStaffDefaultMatchesPublishedBudget(thousands, 'KPM', 200);
 
     const monthlyRange = await save({ unit: 'LPM', mode: 'range', minimum: 1.65, maximum: 2.1 });
     assert.deepEqual([parseRequirementMeta(monthlyRange).budgetMin, parseRequirementMeta(monthlyRange).budgetMax], [1.45, 1.9]);
     const hourly = await save({ unit: 'HOURLY', mode: 'fixed', minimum: 800, maximum: 800 });
     assert.equal(formatRequirementBudgetWithSubtitle(hourly).formatted, '₹600 / hr + GST');
+    assertStaffDefaultMatchesPublishedBudget(hourly, 'HOURLY', 800);
+    assert.equal(defaultVendorBudgetForFixedQuote('HOURLY', 150), null);
     const hourlyRange = await save({ unit: 'HOURLY', mode: 'range', minimum: 700, maximum: 800 });
     assert.deepEqual([parseRequirementMeta(hourlyRange).budgetMin, parseRequirementMeta(hourlyRange).budgetMax], [500, 600]);
 
@@ -105,7 +118,13 @@ test('contract quotes are stored privately and the published budget uses the con
       [monthly.id],
     );
     assert.deepEqual(quote, { unit: 'LPM', mode: 'fixed', minimum: 2, maximum: 2 });
-    assert.equal(formatRequirementBudgetWithSubtitle(monthly, quote).formatted, '₹2 LPM + GST');
+    const quoteLookup = { data: { [monthly.id]: quote }, isError: false };
+    assert.equal(formatClientRequirementBudget(monthly, quoteLookup).formatted, '₹2 LPM + GST');
+    const republishedInKpm = { ...thousands, id: monthly.id };
+    assert.equal(formatClientRequirementBudget(republishedInKpm, quoteLookup).formatted, '₹2 LPM + GST');
+    assert.match(formatRequirementBudgetWithSubtitle(republishedInKpm).formatted, /₹1,40,000/);
+    assert.equal(formatClientRequirementBudget(monthly, { isError: false }).formatted, 'Loading budget…');
+    assert.equal(formatClientRequirementBudget(monthly, { isError: true }).formatted, 'Budget unavailable');
 
     await assert.rejects(
       db.query('update public.requirement_contract_quotes set maximum = 3 where requirement_id = $1', [monthly.id]),
@@ -133,8 +152,10 @@ test('contract quotes are stored privately and the published budget uses the con
     assert.equal(Number(remapped.vendor_visible_budget), 2.8);
     await login('client_manager');
     assert.equal((await db.query('select * from public.requirement_contract_quotes where requirement_id = $1', [monthly.id])).rows.length, 0);
-    const { rows: legacyRows } = await db.query('select vendor_visible_budget from public.requirements where title is null');
-    assert.equal(Number(legacyRows[0].vendor_visible_budget), 3);
+    const { rows: [legacy] } = await db.query(
+      'select id, client_org_id, employment_type, currency, vendor_visible_budget from public.requirements where title is null',
+    );
+    assert.equal(formatClientRequirementBudget(legacy, { data: {}, isError: false }).formatted, '₹3 LPM');
   } finally {
     await db.close();
   }
