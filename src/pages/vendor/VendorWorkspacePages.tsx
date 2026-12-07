@@ -889,6 +889,7 @@ export const VendorRequirementsPage: React.FC = () => {
                             {budgetInfo.subtitle}
                           </div>
                         )}
+                        <VendorCommercialSummary requirement={req} compact />
                       </td>
                       <td>
                         {share?.acknowledged_at ? (

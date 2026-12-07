@@ -150,8 +150,8 @@ export function formatRequirementBudgetWithSubtitle(
     workingDaysPerMonth: meta.workingDaysPerMonth,
   });
   return {
-    formatted: display.formatted,
-    subtitle: [display.subtitle, meta.budgetTax === 'inclusive' ? 'With GST' : meta.budgetTax === 'exclusive' ? 'Without GST' : null].filter(Boolean).join(' · ') || null,
+    formatted: `${display.formatted} · ${meta.budgetTax === 'inclusive' ? 'With GST' : meta.budgetTax === 'exclusive' ? 'Without GST' : 'GST not specified'}`,
+    subtitle: display.subtitle,
     unit: display.unit,
     isClientMapped: meta.isClientMapped,
     mappedClientOrgId: meta.mappedClientOrgId,

@@ -814,6 +814,7 @@ export const HqRequirementsListPage: React.FC = () => {
                             {budgetInfo.subtitle}
                           </div>
                         )}
+                        <VendorCommercialSummary requirement={req} compact />
                       </td>
                       <td className="text-right font-mono tabular-nums text-[var(--text-secondary)]">
                         {req.submission_sla_hours}h
