@@ -1,5 +1,6 @@
+import { RequirementCommissionFields, canConfigureRequirementCommission } from './RequirementCommissionFields';
 import { VendorCommercialSummary } from './VendorCommercialSummary';
-import { readCommercial, splitCharge, validateCommercial, type VendorCommercial } from '../../lib/vendorCommercials';
+import { readCommercial, validateCommercial, type VendorCommercial } from '../../lib/vendorCommercials';
 import React, { useState, useEffect, useRef } from 'react';
 import { ShieldCheck, X, Plus, ChevronDown, Check } from 'lucide-react';
 import { classifyRequirement } from '../../lib/requirementCategory';
@@ -1425,22 +1426,16 @@ export const RequirementFormModal: React.FC<{
             hint="Client travel or in-office attendance rules."
           />
         </div>
-        {isAdmin ? <section className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-3">
-          <h3 className="font-semibold">Vendor service charges</h3>
-          <p className="text-sm text-[var(--text-secondary)]">The agreed service charge is split equally between the vendor and HireNest. GST is separate from distributable revenue.</p>
-          {!commercial && initialRequirement?.vendor_charge_pct != null && <p className="text-sm">Existing vendor service fee: {initialRequirement.vendor_charge_pct}% of CTC. Enter a new charge only to change the agreement quotation.</p>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Select label="Charge type" value={commercial?.mode || ''} options={[
-              {value:'',label:'Keep existing / no new charge'}, {value:'percentage',label:'Percentage'}, {value:'fixed',label:'Fixed amount / Direct Margin'}
-            ]} onChange={(e) => setCommercial(e.target.value ? {version:1,mode:e.target.value as 'fixed'|'percentage',charge:'0',vendorPercent:'50',gstPercent:commercial?.gstPercent || '18',tax:commercial?.tax || 'exclusive'} : null)} />
-            {commercial && <>
-              <Input label={commercial.mode === 'percentage' ? 'Total vendor service charge (%)' : 'Total vendor service charge (currency amount)'} type="number" min={0} max={commercial.mode === 'percentage' ? 100 : undefined} step={commercial.mode === 'percentage' ? '0.000001' : '0.01'} value={commercial.charge} onChange={(e) => setCommercial({...commercial,charge:e.target.value})} />
-              <Select label="Service charge GST treatment" value={commercial.tax} options={[{value:'exclusive',label:'Without GST (GST added separately)'},{value:'inclusive',label:'With GST (included in amount)'}]} onChange={(e) => setCommercial({...commercial,tax:e.target.value as 'inclusive'|'exclusive'})} />
-              <Input label="GST rate (%)" type="number" min={0} max={100} step="0.01" value={commercial.gstPercent} onChange={(e) => setCommercial({...commercial,gstPercent:e.target.value})} />
-            </>}
-          </div>
-          {commercial && (() => { try { const shares=splitCharge(commercial); const unit=commercial.mode==='percentage'?'%':` ${currency}`; return <p className="text-sm font-medium">Vendor: {shares.vendor}{unit} · HireNest: {shares.hirenest}{unit}{commercial.tax==='inclusive'?' (quoted amounts include GST; net revenue is split after tax)':' · GST added separately'}</p>; } catch { return <p role="alert" className="text-sm">Enter valid service charge and GST values.</p>; } })()}
-        </section> : initialRequirement ? <VendorCommercialSummary requirement={initialRequirement} /> : null}
+        {canConfigureRequirementCommission(role, isEditing) ? (
+          <RequirementCommissionFields
+            role={role}
+            isEditing={isEditing}
+            currency={currency}
+            legacyFee={initialRequirement?.vendor_charge_pct}
+            value={commercial}
+            onChange={setCommercial}
+          />
+        ) : initialRequirement ? <VendorCommercialSummary requirement={initialRequirement} /> : null}
 
         {/* Budget Unit Selection (annual, monthly, or hourly) & Financial Governance */}
         <div className="pt-3 border-t border-[var(--border)] space-y-3.5">
