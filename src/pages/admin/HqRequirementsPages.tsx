@@ -2536,7 +2536,7 @@ export const HqRequirementDetailPage: React.FC = () => {
                 {req.submission_sla_hours}h
               </span>
             </div>
-            <VendorCommercialSummary requirement={req} />
+            <VendorCommercialSummary requirement={req} factRow />
             {!parseRequirementMeta(req).commercial && req.vendor_charge_pct != null && (
               <div className="py-2 flex justify-between gap-2">
                 <span className="text-[var(--text-secondary)]">Vendor service fee</span>

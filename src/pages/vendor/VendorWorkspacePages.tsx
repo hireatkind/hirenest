@@ -1403,7 +1403,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
                 {formatSlaHours(req.submission_sla_hours)}
               </dd>
             </div>
-            <VendorCommercialSummary requirement={req} />
+            <VendorCommercialSummary requirement={req} factRow />
             {!parseRequirementMeta(req).commercial && req.vendor_charge_pct != null && (
               <div className="py-2 flex justify-between gap-2">
                 <dt className="text-[12px] text-[var(--text-secondary)]">Vendor service fee</dt>
