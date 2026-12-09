@@ -1592,7 +1592,7 @@ export const AdminOrganizationsPage: React.FC = () => {
               onChange={(e) => setIndustry(e.target.value)}
             />
             <Input
-              label="Domain"
+              label="Company email domain"
               value={domain}
               onChange={(e) => setDomain(e.target.value)}
               placeholder="company.com"

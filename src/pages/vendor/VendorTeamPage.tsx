@@ -45,43 +45,31 @@ export const VendorTeamPage: React.FC = () => {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [createdInvite, setCreatedInvite] = useState<{ email: string; inviteLink: string; emailSent: boolean } | null>(null);
   const [form, setForm] = useState({ name: '', email: '', mobile: '', designation: '', department: '', business_role: '', role: 'vendor_recruiter' as Member['role'] });
 
+  const teamKey = ['vendor_team', profile?.id, profile?.org_id];
   const q = useQuery({
-    queryKey: ['vendor_team'],
-    queryFn: () => call<{ members: Member[]; currentUserId: string }>('/api/vendor/team'),
+    queryKey: teamKey,
+    queryFn: () => call<{ members: Member[]; currentUserId: string; agencyEmailDomain: string | null }>('/api/vendor/team'),
   });
 
   const invite = useMutation({
-    mutationFn: () => call<{ ok: boolean; userId: string; inviteLink?: string; emailSent?: boolean }>('/api/vendor/team', { method: 'POST', body: JSON.stringify(form) }),
+    mutationFn: () => call<{ ok: boolean; userId: string; emailSent: boolean }>('/api/vendor/team', { method: 'POST', body: JSON.stringify(form) }),
     onSuccess: (data) => {
       setOpen(false);
-      qc.invalidateQueries({ queryKey: ['vendor_team'] });
-      if (data.inviteLink && !data.emailSent) {
-        setCreatedInvite({ email: form.email, inviteLink: data.inviteLink, emailSent: false });
-      } else if (data.inviteLink) {
-        setCreatedInvite({ email: form.email, inviteLink: data.inviteLink, emailSent: true });
-        toast({ title: 'Invitation sent', description: `${form.email} has been added.`, tone: 'success' });
-      } else {
-        toast({ title: 'Invitation sent', description: `${form.email} will receive a link to set their password.`, tone: 'success' });
-      }
+      qc.invalidateQueries({ queryKey: teamKey });
+      toast(data.emailSent
+        ? { title: 'Invitation sent', description: 'The member will receive an email to set their password.', tone: 'success' }
+        : { title: 'User added', description: 'Email delivery failed. Use Resend invitation on their row.', tone: 'info' });
       setForm({ name: '', email: '', mobile: '', designation: '', department: '', business_role: '', role: 'vendor_recruiter' });
     },
     onError: (e: Error) => toast({ title: 'Could not add user', description: e.message, tone: 'error' }),
   });
 
   const resendInvite = useMutation({
-    mutationFn: (userId: string) => call<{ ok: boolean; inviteLink?: string; emailSent?: boolean }>(`/api/vendor/team/${userId}/resend-invite`, { method: 'POST' }),
-    onSuccess: (data) => {
-      if (data.inviteLink) {
-        navigator.clipboard.writeText(data.inviteLink);
-        toast({ title: 'Invite link copied', description: 'Activation link copied to clipboard. Share it with your team member.', tone: 'success' });
-      } else {
-        toast({ title: 'Invitation sent', description: 'Password reset link has been dispatched.', tone: 'success' });
-      }
-    },
-    onError: (e: Error) => toast({ title: 'Could not generate invite link', description: e.message, tone: 'error' }),
+    mutationFn: (userId: string) => call<{ ok: boolean }>(`/api/vendor/team/${userId}/resend-invite`, { method: 'POST' }),
+    onSuccess: () => toast({ title: 'Invitation sent', description: 'The activation email was sent directly to the team member.', tone: 'success' }),
+    onError: (e: Error) => toast({ title: 'Could not resend invitation', description: e.message, tone: 'error' }),
   });
 
   const update = useMutation({
@@ -89,7 +77,7 @@ export const VendorTeamPage: React.FC = () => {
       call(`/api/vendor/team/${v.id}`, { method: 'PATCH', body: JSON.stringify(v.body) }),
     onSuccess: () => {
       toast({ title: 'Team updated', tone: 'success' });
-      qc.invalidateQueries({ queryKey: ['vendor_team'] });
+      qc.invalidateQueries({ queryKey: teamKey });
     },
     onError: (e: Error) => toast({ title: 'Update failed', description: e.message, tone: 'error' }),
   });
@@ -98,15 +86,18 @@ export const VendorTeamPage: React.FC = () => {
   if (q.error || !q.data) {
     return <ErrorState message={(q.error as Error)?.message || 'Could not load your team.'} onRetry={() => q.refetch()} />;
   }
-  const { members, currentUserId } = q.data;
-  const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim());
+  const { members, currentUserId, agencyEmailDomain } = q.data;
+  const email = form.email.trim().toLowerCase();
+  const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.split('@')[1] === agencyEmailDomain;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Agency team"
-        description="Add and manage the people in your agency. Users you add can only see your agency's data."
-        actions={<Button onClick={() => setOpen(true)}>Add user</Button>}
+        description={agencyEmailDomain
+          ? `Invite people with an @${agencyEmailDomain} address. HireNest can approve other addresses.`
+          : 'HireNest can configure your agency email domain or assign team members directly.'}
+        actions={<Button disabled={!agencyEmailDomain} onClick={() => setOpen(true)}>Add user</Button>}
       />
 
       {profile?.org_id && <OrganizationTeam orgId={profile.org_id} />}
@@ -157,14 +148,14 @@ export const VendorTeamPage: React.FC = () => {
                     <td className="text-right">
                       {!isSelf && (
                         <div className="flex items-center justify-end gap-2">
-                          <Button
+                          {m.status === 'active' && <Button
                             size="sm"
                             variant="outline"
                             onClick={() => resendInvite.mutate(m.id)}
                             loading={resendInvite.isPending}
                           >
-                            Copy invite link
-                          </Button>
+                            Resend invitation
+                          </Button>}
                           <Button
                             size="sm"
                             variant="ghost"
@@ -210,44 +201,6 @@ export const VendorTeamPage: React.FC = () => {
         </div>
       </Dialog>
 
-      {/* Direct Invite Link Modal */}
-      <Dialog
-        open={Boolean(createdInvite)}
-        onClose={() => setCreatedInvite(null)}
-        title="Team member added"
-        description={`Account ready for ${createdInvite?.email}.`}
-      >
-        <div className="space-y-4">
-          <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-[13px] space-y-2">
-            <p className="text-[var(--text-secondary)]">
-              {createdInvite?.emailSent
-                ? 'An invitation email was sent. You can also copy the activation link below to share directly:'
-                : 'User added successfully! Since automated email delivery is currently pending or rate-limited, please copy the direct activation link below and share it with your team member:'}
-            </p>
-            <div className="flex items-center gap-2">
-              <Input
-                readOnly
-                value={createdInvite?.inviteLink || ''}
-                className="font-mono text-[12px]"
-              />
-              <Button
-                size="sm"
-                onClick={() => {
-                  if (createdInvite?.inviteLink) {
-                    navigator.clipboard.writeText(createdInvite.inviteLink);
-                    toast({ title: 'Link copied to clipboard!', tone: 'success' });
-                  }
-                }}
-              >
-                Copy Link
-              </Button>
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <Button size="sm" onClick={() => setCreatedInvite(null)}>Done</Button>
-          </div>
-        </div>
-      </Dialog>
     </div>
   );
 };

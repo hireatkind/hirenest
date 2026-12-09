@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../../lib/supabase";
+import { useAuth } from "../../auth/AuthProvider";
 import {
   Button,
   Dialog,
@@ -32,11 +33,12 @@ export function OrganizationTeam({
   internal?: boolean;
 }) {
   const qc = useQueryClient();
+  const { profile } = useAuth();
   const { toast } = useToast();
   const [editing, setEditing] = useState<Member | null>(null);
   const [saving, setSaving] = useState(false);
   const q = useQuery({
-    queryKey: ["organization_team", orgId],
+    queryKey: ["organization_team", profile?.id, orgId],
     queryFn: async () => {
       const { data, error } = await supabase.rpc("organization_team", {
         p_org_id: orgId,
