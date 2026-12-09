@@ -752,19 +752,18 @@ export const DPDP_ROADMAP_PHASES: DpdpPhaseItem[] = [
 // Client API Helpers for /api/privacy/*
 // ============================================================================
 
-export async function fetchPrivacyDashboard(params?: {
-  tenantId?: string;
-  role?: string;
-  userId?: string;
-}): Promise<PrivacyDashboardResponse> {
-  const qs = new URLSearchParams();
-  if (params?.tenantId) qs.set('tenantId', params.tenantId);
-  const res = await fetch(`/api/privacy/dashboard?${qs.toString()}`, {
-    headers: {
-      'x-hirenest-role': params?.role || 'admin',
-      'x-hirenest-user-id': params?.userId || 'workspace_user',
-    },
-  });
+async function privacyFetch(path: string, options?: RequestInit): Promise<Response> {
+  const { supabase } = await import('./supabase');
+  const { data, error } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (error || !token) throw new Error('Sign in to access your privacy workspace.');
+  const headers = new Headers(options?.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  return fetch(path, { ...options, headers, cache: 'no-store' });
+}
+
+export async function fetchPrivacyDashboard(selfService = false): Promise<PrivacyDashboardResponse> {
+  const res = await privacyFetch(selfService ? '/api/privacy/dashboard?view=self' : '/api/privacy/dashboard');
   if (!res.ok) {
     throw new Error('Failed to load DPDP Privacy & Data Governance dashboard');
   }
@@ -779,7 +778,7 @@ export async function publishPrivacyNoticeApi(payload: {
   contentSummary: string;
   publishedBy?: string;
 }): Promise<{ ok: boolean; notice: PrivacyNoticeRecord }> {
-  const res = await fetch('/api/privacy/notices', {
+  const res = await privacyFetch('/api/privacy/notices', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -802,8 +801,8 @@ export async function recordPrivacyAcknowledgementApi(payload: {
   action: 'acknowledged' | 'consented' | 'withdrawn' | 'preference_updated';
   communicationPreferences?: { email: boolean; whatsapp: boolean; sms: boolean };
   captureSource?: 'candidate_portal' | 'resume_upload' | 'vendor_submission' | 'privacy_center';
-}): Promise<{ ok: boolean; acknowledgement: PrivacyAcknowledgementRecord }> {
-  const res = await fetch('/api/privacy/acknowledgements', {
+}, selfService = false): Promise<{ ok: boolean; acknowledgement: PrivacyAcknowledgementRecord }> {
+  const res = await privacyFetch(selfService ? '/api/privacy/acknowledgements?view=self' : '/api/privacy/acknowledgements', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -822,8 +821,8 @@ export async function createPrivacyRequestApi(payload: {
   requesterEmail: string;
   requestType: PrivacyRequestType;
   summary: string;
-}): Promise<{ ok: boolean; request: PrivacyRequestRecord }> {
-  const res = await fetch('/api/privacy/requests', {
+}, selfService = false): Promise<{ ok: boolean; request: PrivacyRequestRecord }> {
+  const res = await privacyFetch(selfService ? '/api/privacy/requests?view=self' : '/api/privacy/requests', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -844,7 +843,7 @@ export async function updatePrivacyRequestApi(payload: {
   notes?: string;
   triggerDeletionJob?: boolean;
 }): Promise<{ ok: boolean; request: PrivacyRequestRecord; deletionJob?: DeletionJobRecord }> {
-  const res = await fetch('/api/privacy/requests/update', {
+  const res = await privacyFetch('/api/privacy/requests/update', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -861,7 +860,7 @@ export async function toggleRetentionLegalHoldApi(payload: {
   legalHoldException: boolean;
   legalHoldReason?: string;
 }): Promise<{ ok: boolean; policy: RetentionPolicyRecord }> {
-  const res = await fetch('/api/privacy/retention/policies', {
+  const res = await privacyFetch('/api/privacy/retention/policies', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -880,7 +879,7 @@ export async function runDeletionJobApi(payload: {
   scope?: DeletionJobRecord['scope'];
   tenantId?: string;
 }): Promise<{ ok: boolean; job: DeletionJobRecord }> {
-  const res = await fetch('/api/privacy/deletion-jobs/run', {
+  const res = await privacyFetch('/api/privacy/deletion-jobs/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -917,11 +916,12 @@ export async function evaluateCandidateSharingGuardApi(payload: {
   };
   auditEvent: PrivacyAuditEventRecord;
 }> {
-  const res = await fetch('/api/privacy/sharing-guard/evaluate', {
+  const res = await privacyFetch('/api/privacy/sharing-guard/evaluate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+  if (!res.ok) throw new Error('Could not evaluate the sharing scenario.');
   return res.json();
 }
 
@@ -938,7 +938,7 @@ export async function createOrUpdatePrivacyIncidentApi(payload: {
   accountableOwner: string;
   closureEvidence?: string;
 }): Promise<{ ok: boolean; incident: PrivacyIncidentRecord }> {
-  const res = await fetch('/api/privacy/incidents', {
+  const res = await privacyFetch('/api/privacy/incidents', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

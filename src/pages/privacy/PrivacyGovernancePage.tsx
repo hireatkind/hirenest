@@ -65,17 +65,21 @@ const REQUEST_TYPE_LABELS: Record<PrivacyRequestType, string> = {
 };
 
 export const PrivacyGovernancePage: React.FC = () => {
-  const { profile, organization } = useAuth();
+  const { profile, organization, isImpersonating } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const role = profile?.role || 'admin';
+  const role = profile?.role || 'pending';
   const isCandidateRole = role === 'candidate';
+  const isSelfService = role !== 'admin' || isImpersonating;
   const tenantId = organization?.id || profile?.org_id || 'hirenest_hq';
 
-  const [activeTab, setActiveTab] = useState<string>(
-    isCandidateRole ? 'candidate_center' : 'overview'
+  const [selectedTab, setActiveTab] = useState<string>(
+    isCandidateRole ? 'candidate_center' : isSelfService ? 'notices' : 'overview'
   );
+  const activeTab = isSelfService && !['notices', 'requests', ...(isCandidateRole ? ['candidate_center'] : [])].includes(selectedTab)
+    ? 'notices'
+    : selectedTab;
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals & interactive form states
@@ -151,13 +155,9 @@ export const PrivacyGovernancePage: React.FC = () => {
   > | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['dpdp_privacy_dashboard', tenantId],
-    queryFn: () =>
-      fetchPrivacyDashboard({
-        tenantId,
-        role,
-        userId: profile?.id || 'workspace_user',
-      }),
+    queryKey: ['dpdp_privacy_dashboard', profile?.id, tenantId, role, isSelfService],
+    queryFn: () => fetchPrivacyDashboard(isSelfService),
+    enabled: Boolean(profile?.id),
   });
 
   const publishNoticeMutation = useMutation({
@@ -206,8 +206,8 @@ export const PrivacyGovernancePage: React.FC = () => {
           whatsapp: prefWhatsapp,
           sms: prefSms,
         },
-        captureSource: isCandidateRole ? 'privacy_center' : 'candidate_portal',
-      }),
+        captureSource: isSelfService ? 'privacy_center' : 'candidate_portal',
+      }, isSelfService),
     onSuccess: (res) => {
       toast({
         title: `Recorded ${res.acknowledgement.action.replace(/_/g, ' ')}`,
@@ -231,11 +231,11 @@ export const PrivacyGovernancePage: React.FC = () => {
         requesterEmail: reqEmail,
         requestType: reqType,
         summary: reqSummary,
-      }),
+      }, isSelfService),
     onSuccess: (res) => {
       toast({
         title: `Request ${res.request.requestId} logged`,
-        description: `Assigned to ${res.request.assignedTo} with 7-day operational SLA.`,
+        description: `Your request is with ${res.request.assignedTo}.`,
         tone: 'success',
       });
       setRequestModalOpen(false);
@@ -383,9 +383,9 @@ export const PrivacyGovernancePage: React.FC = () => {
       e.outcome === 'denied_unverified_ownership'
   ).length;
 
-  const tabsList = isCandidateRole
+  const tabsList = isSelfService
     ? [
-        { id: 'candidate_center', label: 'My Privacy & Rights Center' },
+        ...(isCandidateRole ? [{ id: 'candidate_center', label: 'My Privacy & Rights Center' }] : []),
         { id: 'notices', label: 'Active Notices & Consent History', count: data.notices.length },
         { id: 'requests', label: 'My Data Requests & Grievances', count: data.requests.length },
       ]
@@ -454,12 +454,12 @@ export const PrivacyGovernancePage: React.FC = () => {
 
       <PageHeader
         title={
-          isCandidateRole
+          isSelfService
             ? 'My Privacy, Consent & Data Principal Rights'
             : 'Privacy & Data Governance (DPDP Act, 2023)'
         }
         description={
-          isCandidateRole
+          isSelfService
             ? 'Review versioned privacy notices, manage communication preferences, or exercise access, correction, erasure, and grievance rights.'
             : 'Incremental DPDP readiness across consent notices, RoPA data flows, Data Principal rights, multi-system erasure, server-side sharing guards, and audit evidence.'
         }
@@ -471,7 +471,7 @@ export const PrivacyGovernancePage: React.FC = () => {
               onClick={() => setAckModalOpen(true)}
             >
               <UserCheck className="h-3.5 w-3.5" />
-              {isCandidateRole ? 'Update Consent / Preferences' : 'Record Consent / Notice Ack'}
+              {isSelfService ? 'Update Consent / Preferences' : 'Record Consent / Notice Ack'}
             </Button>
             <Button
               size="sm"
@@ -479,7 +479,7 @@ export const PrivacyGovernancePage: React.FC = () => {
               onClick={() => setRequestModalOpen(true)}
             >
               <Plus className="h-3.5 w-3.5" />
-              {isCandidateRole ? 'Submit Rights / Grievance Request' : 'Log Rights / Grievance Request'}
+              {isSelfService ? 'Submit Rights / Grievance Request' : 'Log Rights / Grievance Request'}
             </Button>
           </div>
         }
@@ -500,7 +500,7 @@ export const PrivacyGovernancePage: React.FC = () => {
             sublabel: `${data.requests.length} total Data Principal requests tracked`,
             onClick: () => setActiveTab('requests'),
           },
-          {
+          ...(!isSelfService ? [{
             label: 'Verified Erasure Jobs',
             value: completedDeletionsCount,
             sublabel: `${data.retentionPolicies.length} active retention & legal-hold rules`,
@@ -511,7 +511,7 @@ export const PrivacyGovernancePage: React.FC = () => {
             value: blockedSharesCount,
             sublabel: `${data.auditEvents.length} immutable non-PII audit events`,
             onClick: () => setActiveTab('sharing_guard'),
-          },
+          }] : []),
         ]}
       />
 
@@ -521,7 +521,7 @@ export const PrivacyGovernancePage: React.FC = () => {
       {/* =====================================================================
           TAB 1: OVERVIEW, P0-P4 READINESS MATRIX & AIKIND / HIRENEST SPLIT
       ===================================================================== */}
-      {activeTab === 'overview' && (
+      {!isSelfService && activeTab === 'overview' && (
         <div className="space-y-6">
           {/* Phased Implementation Plan (P0 - P4) */}
           <Card className="overflow-hidden">
@@ -691,7 +691,7 @@ export const PrivacyGovernancePage: React.FC = () => {
                   Purpose-specific notices presented at candidate registration, resume upload, and vendor submission.
                 </p>
               </div>
-              {!isCandidateRole && (
+              {!isSelfService && (
                 <Button size="sm" onClick={() => setNoticeModalOpen(true)}>
                   <Plus className="h-3.5 w-3.5" />
                   Publish New Notice Version
@@ -847,7 +847,7 @@ export const PrivacyGovernancePage: React.FC = () => {
       {/* =====================================================================
           TAB 3: PURPOSE, DATA FLOWS & SUB-PROCESSOR REGISTRY
       ===================================================================== */}
-      {activeTab === 'processing' && (
+      {!isSelfService && activeTab === 'processing' && (
         <div className="space-y-6">
           <Card className="overflow-hidden">
             <div className="border-b border-[var(--border)] px-5 py-3.5 bg-[var(--bg-subtle)]">
@@ -1065,9 +1065,9 @@ export const PrivacyGovernancePage: React.FC = () => {
                             Decision: {reqItem.decision}
                           </div>
                         )}
-                        <div className="mt-0.5 text-[12px] text-[var(--text-tertiary)]">
+                        {!isSelfService && <div className="mt-0.5 text-[12px] text-[var(--text-tertiary)]">
                           Owner: {reqItem.assignedTo}
-                        </div>
+                        </div>}
                       </td>
                       <td>
                         <Badge
@@ -1096,7 +1096,7 @@ export const PrivacyGovernancePage: React.FC = () => {
                         </div>
                       </td>
                       <td className="text-right">
-                        {!isCandidateRole ? (
+                        {!isSelfService ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -1127,7 +1127,7 @@ export const PrivacyGovernancePage: React.FC = () => {
       {/* =====================================================================
           TAB 5: RETENTION & ERASURE ENGINE
       ===================================================================== */}
-      {activeTab === 'retention' && (
+      {!isSelfService && activeTab === 'retention' && (
         <div className="space-y-6">
           <Card className="overflow-hidden">
             <div className="border-b border-[var(--border)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-subtle)]">
@@ -1318,7 +1318,7 @@ export const PrivacyGovernancePage: React.FC = () => {
       {/* =====================================================================
           TAB 6: SHARING & EXPORT GUARD + IMMUTABLE AUDIT LEDGER
       ===================================================================== */}
-      {activeTab === 'sharing_guard' && (
+      {!isSelfService && activeTab === 'sharing_guard' && (
         <div className="space-y-6">
           {/* Interactive Server-Side Candidate Sharing & Export Guard Simulator */}
           <Card className="p-5 space-y-4">
@@ -1597,7 +1597,7 @@ export const PrivacyGovernancePage: React.FC = () => {
       {/* =====================================================================
           TAB 7: INCIDENT & BREACH DESK
       ===================================================================== */}
-      {activeTab === 'incidents' && (
+      {!isSelfService && activeTab === 'incidents' && (
         <Card className="overflow-hidden">
           <div className="border-b border-[var(--border)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)]">
             <div>
@@ -1697,7 +1697,7 @@ export const PrivacyGovernancePage: React.FC = () => {
       {/* =====================================================================
           TAB 8: CANDIDATE PRIVACY & RIGHTS CENTER
       ===================================================================== */}
-      {activeTab === 'candidate_center' && (
+      {(!isSelfService || isCandidateRole) && activeTab === 'candidate_center' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <Card className="p-5 lg:col-span-2 space-y-4">
             <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
@@ -1840,7 +1840,7 @@ export const PrivacyGovernancePage: React.FC = () => {
 
       {/* 1. Publish Privacy Notice Modal */}
       <Dialog
-        open={noticeModalOpen}
+        open={!isSelfService && noticeModalOpen}
         onClose={() => setNoticeModalOpen(false)}
         title="Publish Versioned DPDP Privacy Notice"
         description="Creates an immutable notice version in privacyNotices and logs an audit event."
@@ -1898,7 +1898,7 @@ export const PrivacyGovernancePage: React.FC = () => {
         maxWidth="max-w-[520px]"
       >
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
+          {!isSelfService && <div className="grid grid-cols-2 gap-3">
             <Input
               label="Subject Reference ID"
               value={ackSubjectRef}
@@ -1909,7 +1909,7 @@ export const PrivacyGovernancePage: React.FC = () => {
               value={ackSubjectName}
               onChange={(e) => setAckSubjectName(e.target.value)}
             />
-          </div>
+          </div>}
           <div className="grid grid-cols-2 gap-3">
             <Select
               label="Action"
@@ -1997,7 +1997,7 @@ export const PrivacyGovernancePage: React.FC = () => {
         maxWidth="max-w-[520px]"
       >
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
+          {!isSelfService && <div className="grid grid-cols-2 gap-3">
             <Input
               label="Data Principal Name"
               value={reqName}
@@ -2008,13 +2008,13 @@ export const PrivacyGovernancePage: React.FC = () => {
               value={reqEmail}
               onChange={(e) => setReqEmail(e.target.value)}
             />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Input
+          </div>}
+          <div className={isSelfService ? '' : 'grid grid-cols-2 gap-3'}>
+            {!isSelfService && <Input
               label="Subject Reference"
               value={reqRef}
               onChange={(e) => setReqRef(e.target.value)}
-            />
+            />}
             <Select
               label="Request Category"
               value={reqType}
@@ -2050,7 +2050,7 @@ export const PrivacyGovernancePage: React.FC = () => {
 
       {/* 4. Review / Resolve Request Modal */}
       <Dialog
-        open={Boolean(selectedRequest)}
+        open={!isSelfService && Boolean(selectedRequest)}
         onClose={() => setSelectedRequest(null)}
         title={`Resolve Request ${selectedRequest?.requestId || ''}`}
         description="Record identity verification decision, resolution notes, and optional multi-system erasure."
@@ -2114,7 +2114,7 @@ export const PrivacyGovernancePage: React.FC = () => {
 
       {/* 5. Log Privacy Incident Modal */}
       <Dialog
-        open={incidentModalOpen}
+        open={!isSelfService && incidentModalOpen}
         onClose={() => setIncidentModalOpen(false)}
         title="Log Privacy / Security Incident"
         description="Records incident classification, containment, and DPB / Data Principal notification readiness."

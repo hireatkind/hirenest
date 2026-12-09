@@ -27,6 +27,10 @@ import {
 import { extractStructuredFieldsFromText } from './src/lib/resumeParser';
 import { registerStaffRoutes, registerStaffEnforcement } from './staffRoutes';
 import { registerVendorTeamRoutes } from './vendorTeamRoutes';
+import {
+  privacyIdentity, privacyRequestForOwner, readPrivacyDashboard, requirePrivacyAccess,
+  type PrivacyActor, type PrivacyScope,
+} from './privacyAccess';
 import { registerAiInterviewRoutes, createSupabaseStore } from './aiInterviewRoutes';
 import {
   sendEmailResult,
@@ -60,8 +64,6 @@ import {
   INITIAL_DELETION_JOBS,
   INITIAL_PRIVACY_INCIDENTS,
   INITIAL_PRIVACY_AUDIT_EVENTS,
-  SUB_PROCESSOR_INVENTORY,
-  DPDP_ROADMAP_PHASES,
 } from './src/lib/dpdpPrivacy';
 import type { AppRole, Requirement } from './src/types/db';
 
@@ -800,10 +802,12 @@ const dealRoomDb = {
 };
 
 const privacyDb = {
-  async listNotices(): Promise<PrivacyNoticeRecord[]> {
+  async listNotices(publishedOnly = false): Promise<PrivacyNoticeRecord[]> {
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data } = await sb.from('privacy_notices').select('*').order('created_at', { ascending: false });
+      const query = sb.from('privacy_notices').select('*').order('created_at', { ascending: false });
+      const { data, error } = await (publishedOnly ? query.eq('status', 'active').lte('effective_at', new Date().toISOString()) : query);
+      if (error) throw error;
       return (data || []).map((r: Record<string, unknown>) => snakeToCamel(r) as unknown as PrivacyNoticeRecord);
     }
     return enterpriseStore.privacyNotices;
@@ -816,10 +820,12 @@ const privacyDb = {
       enterpriseStore.privacyNotices.unshift(notice);
     }
   },
-  async listAcknowledgements(): Promise<PrivacyAcknowledgementRecord[]> {
+  async listAcknowledgements(scope?: PrivacyScope): Promise<PrivacyAcknowledgementRecord[]> {
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data } = await sb.from('privacy_acknowledgements').select('*').order('timestamp', { ascending: false });
+      const query = sb.from('privacy_acknowledgements').select('*').order('timestamp', { ascending: false });
+      const { data, error } = await (scope ? query.eq('tenant_id', scope.tenantId).in('subject_ref', scope.subjectRefs) : query);
+      if (error) throw error;
       return (data || []).map((r: Record<string, unknown>) => snakeToCamel(r) as unknown as PrivacyAcknowledgementRecord);
     }
     return enterpriseStore.privacyAcknowledgements;
@@ -836,7 +842,8 @@ const privacyDb = {
   async addAcknowledgement(ack: PrivacyAcknowledgementRecord): Promise<void> {
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('privacy_acknowledgements').insert(camelToSnake(ack as unknown as Record<string, unknown>));
+      const { error } = await sb.from('privacy_acknowledgements').insert(camelToSnake(ack as unknown as Record<string, unknown>));
+      if (error) throw error;
     } else {
       enterpriseStore.privacyAcknowledgements.unshift(ack);
     }
@@ -849,10 +856,12 @@ const privacyDb = {
     }
     return enterpriseStore.dataProcessingRecords;
   },
-  async listRequests(): Promise<PrivacyRequestRecord[]> {
+  async listRequests(scope?: PrivacyScope): Promise<PrivacyRequestRecord[]> {
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data } = await sb.from('privacy_requests').select('*').order('received_at', { ascending: false });
+      const query = sb.from('privacy_requests').select('*').order('received_at', { ascending: false });
+      const { data, error } = await (scope ? query.eq('tenant_id', scope.tenantId).eq('requester_ref', scope.requesterRef) : query);
+      if (error) throw error;
       return (data || []).map((r: Record<string, unknown>) => snakeToCamel(r) as unknown as PrivacyRequestRecord);
     }
     return enterpriseStore.privacyRequests;
@@ -869,7 +878,8 @@ const privacyDb = {
   async addRequest(req: PrivacyRequestRecord): Promise<void> {
     const sb = getSupabaseAdmin();
     if (sb) {
-      await sb.from('privacy_requests').insert(camelToSnake(req as unknown as Record<string, unknown>));
+      const { error } = await sb.from('privacy_requests').insert(camelToSnake(req as unknown as Record<string, unknown>));
+      if (error) throw error;
     } else {
       enterpriseStore.privacyRequests.unshift(req);
     }
@@ -1480,7 +1490,7 @@ async function authenticateStaffingCaller(
   req: express.Request,
   opts: { strict?: boolean } = {}
 ): Promise<
-  | { ok: true; userId: string; role: string; orgId: string | null }
+  | ({ ok: true } & PrivacyActor)
   | { ok: false; status: number; message: string }
 > {
   const headerRole =
@@ -1522,7 +1532,7 @@ async function authenticateStaffingCaller(
       if (!authError && userData?.user) {
         const { data: profile } = await userClient
           .from('profiles')
-          .select('id, role, status, org_id')
+          .select('id, role, status, org_id, full_name')
           .eq('id', userData.user.id)
           .single();
 
@@ -1532,6 +1542,8 @@ async function authenticateStaffingCaller(
             userId: userData.user.id,
             role: profile.role,
             orgId: profile.org_id || null,
+            email: userData.user.email,
+            fullName: profile.full_name,
           };
         }
       }
@@ -3627,37 +3639,54 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     return evt;
   }
 
-  // 1. Unified DPDP Governance Dashboard State
-  app.get('/api/privacy/dashboard', async (_req, res) => {
-    const [notices, acknowledgements, processingRecords, requests, retPolicies, delJobs, incidents, auditEvents] = await Promise.all([
-      privacyDb.listNotices(),
-      privacyDb.listAcknowledgements(),
-      privacyDb.listProcessingRecords(),
-      privacyDb.listRequests(),
-      privacyDb.listRetentionPolicies(),
-      privacyDb.listDeletionJobs(),
-      privacyDb.listIncidents(),
-      privacyDb.listAuditEvents(),
-    ]);
-    res.json({
-      ok: true,
-      serverNow: new Date().toISOString(),
-      notices,
-      acknowledgements,
-      processingRecords,
-      requests,
-      retentionPolicies: retPolicies,
-      deletionJobs: delJobs,
-      incidents,
-      auditEvents,
-      subProcessors: SUB_PROCESSOR_INVENTORY,
-      roadmapPhases: DPDP_ROADMAP_PHASES,
-    });
+  app.use('/api/privacy', requirePrivacyAccess(authenticateStaffingCaller));
+
+  async function privacyCandidate(actor: PrivacyActor, subjectRef?: string) {
+    const db = getSupabaseAdmin();
+    if (!db) return null;
+    const query = db.from('candidates').select('id, full_name');
+    if (actor.role === 'candidate') {
+      query.eq('user_id', actor.userId);
+    } else {
+      const candidateId = subjectRef?.replace(/^cand_/, '');
+      if (!candidateId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(candidateId)) return null;
+      query.eq('id', candidateId);
+      if (actor.role === 'vendor_admin' || actor.role === 'vendor_recruiter') {
+        if (!actor.orgId) return null;
+        query.eq('owner_vendor_org_id', actor.orgId);
+      } else if (actor.role !== 'recruiter') {
+        return null;
+      }
+    }
+    const { data, error } = await query.maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+
+  app.get('/api/privacy/dashboard', async (req, res) => {
+    const actor: PrivacyActor = res.locals.privacyActor;
+    try {
+      if (actor.role === 'admin' && req.query.view !== 'self') {
+        res.json(await readPrivacyDashboard(privacyDb));
+        return;
+      }
+      const identity = privacyIdentity(actor);
+      const subjectRefs = [identity.userRef];
+      if (actor.role === 'candidate') {
+        const candidate = await privacyCandidate(actor);
+        if (candidate) subjectRefs.push(`cand_${candidate.id}`);
+      }
+      res.json(await readPrivacyDashboard(privacyDb, {
+        tenantId: identity.tenantId, requesterRef: identity.userRef, subjectRefs,
+      }));
+    } catch {
+      res.status(503).json({ error: 'Could not load your privacy workspace.' });
+    }
   });
 
   // 2. Publish / Version Privacy Notice (Consent & Notice Registry)
   app.post('/api/privacy/notices', async (req, res) => {
-    const auth = await authenticateStaffingCaller(req);
+    const auth: PrivacyActor = res.locals.privacyActor;
     const {
       title,
       version,
@@ -3708,9 +3737,9 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
     await privacyDb.addNotice(newNotice);
     await appendPrivacyAuditEvent({
-      actorRef: auth.ok ? auth.userId : 'hq_admin',
-      actorRole: auth.ok ? auth.role : 'admin',
-      tenantId: auth.ok && auth.orgId ? auth.orgId : 'hirenest_hq',
+      actorRef: auth.userId,
+      actorRole: auth.role,
+      tenantId: auth.orgId || 'hirenest_hq',
       action: 'notice_published',
       resourceType: 'privacy_notice',
       resourceRef: noticeId,
@@ -3724,7 +3753,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
   // 3. Record Consent / Notice Acknowledgement / Withdrawal / Preference Update
   app.post('/api/privacy/acknowledgements', async (req, res) => {
-    const auth = await authenticateStaffingCaller(req);
+    const auth: PrivacyActor = res.locals.privacyActor;
     const {
       subjectRef,
       subjectName,
@@ -3738,16 +3767,49 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       captureSource = 'candidate_portal',
     } = req.body as Partial<PrivacyAcknowledgementRecord>;
 
-    if (!subjectRef || !subjectName) {
-      res.status(400).json({ error: 'subjectRef and subjectName are required.' });
+    const identity = privacyIdentity(auth);
+    const requestedSubject = typeof subjectRef === 'string' ? subjectRef.trim() : undefined;
+    let verifiedRef = requestedSubject;
+    let verifiedName = typeof subjectName === 'string' ? subjectName.trim() : undefined;
+    let verifiedTenant = tenantId;
+    const selfService = auth.role !== 'admin' || req.query.view === 'self';
+    const attestation = (captureSource === 'resume_upload' || captureSource === 'vendor_submission')
+      && ['vendor_admin', 'vendor_recruiter', 'recruiter'].includes(auth.role);
+    if (selfService) {
+      verifiedTenant = identity.tenantId;
+      verifiedRef = identity.userRef;
+      verifiedName = auth.fullName || 'Account holder';
+      if (auth.role === 'candidate' || attestation) {
+        try {
+          const candidate = await privacyCandidate(auth, requestedSubject);
+          if (!candidate && attestation) {
+            res.status(403).json({ error: 'Candidate is unavailable for this agency.' });
+            return;
+          }
+          if (candidate) {
+            verifiedRef = `cand_${candidate.id}`;
+            verifiedName = candidate.full_name;
+          }
+        } catch {
+          res.status(503).json({ error: 'Candidate ownership could not be verified.' });
+          return;
+        }
+      }
+      if (attestation && !['acknowledged', 'consented'].includes(action)) {
+        res.status(403).json({ error: 'Candidate preferences can only be changed by the account holder or HireNest.' });
+        return;
+      }
+    }
+    if (!verifiedRef || !verifiedName || !['acknowledged', 'consented', 'withdrawn', 'preference_updated'].includes(action)) {
+      res.status(400).json({ error: 'A subject and valid acknowledgement action are required.' });
       return;
     }
 
     const ackRecord: PrivacyAcknowledgementRecord = {
       id: `ACK-2026-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-      subjectRef: String(subjectRef).trim(),
-      subjectName: String(subjectName).trim(),
-      tenantId: String(tenantId || 'hirenest_hq'),
+      subjectRef: verifiedRef,
+      subjectName: verifiedName,
+      tenantId: verifiedTenant || 'hirenest_hq',
       noticeId: String(noticeId || 'HN-DPDP-NOTICE-2026-V2'),
       version: String(version || '2.4.0'),
       purpose: String(purpose),
@@ -3762,16 +3824,21 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       captureSource,
       evidenceRef: `sha256:${crypto
         .createHash('sha256')
-        .update(`${subjectRef}|${noticeId}|${action}|${Date.now()}`)
+        .update(`${verifiedRef}|${noticeId}|${action}|${Date.now()}`)
         .digest('hex')
         .slice(0, 18)}`,
     };
 
-    await privacyDb.addAcknowledgement(ackRecord);
+    try {
+      await privacyDb.addAcknowledgement(ackRecord);
+    } catch {
+      res.status(503).json({ error: 'Could not save the privacy acknowledgement.' });
+      return;
+    }
 
     await appendPrivacyAuditEvent({
-      actorRef: auth.ok ? auth.userId : ackRecord.subjectRef,
-      actorRole: auth.ok ? auth.role : 'candidate',
+      actorRef: auth.userId,
+      actorRole: auth.role,
       tenantId: ackRecord.tenantId,
       action: action === 'withdrawn' ? 'consent_withdrawn' : 'consent_recorded',
       resourceType: 'candidate_profile',
@@ -3786,7 +3853,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
   // 4. Create Data Principal Rights / Grievance Request
   app.post('/api/privacy/requests', async (req, res) => {
-    const auth = await authenticateStaffingCaller(req);
+    const auth: PrivacyActor = res.locals.privacyActor;
     const {
       tenantId = 'hirenest_hq',
       requesterRef,
@@ -3796,8 +3863,12 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       summary,
     } = req.body as Partial<PrivacyRequestRecord>;
 
-    if (!requesterName || !summary) {
-      res.status(400).json({ error: 'requesterName and summary are required.' });
+    const selfService = auth.role !== 'admin' || req.query.view === 'self';
+    const identity = privacyIdentity(auth);
+    const name = selfService ? auth.fullName || 'Account holder' : requesterName;
+    if (!name || typeof summary !== 'string' || !summary.trim()
+        || !['access', 'correction', 'erasure', 'grievance', 'consent_withdrawal'].includes(requestType)) {
+      res.status(400).json({ error: 'A request type and description are required.' });
       return;
     }
 
@@ -3805,10 +3876,10 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     const slaDue = new Date(now.getTime() + 7 * 86_400_000); // 7-day operational SLA target
     const reqRecord: PrivacyRequestRecord = {
       requestId: `DSR-2026-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-      tenantId: String(tenantId || 'hirenest_hq'),
-      requesterRef: String(requesterRef || `subj_${crypto.randomBytes(3).toString('hex')}`),
-      requesterName: String(requesterName).trim(),
-      requesterEmail: String(requesterEmail || 'principal@example.in').trim(),
+      tenantId: selfService ? identity.tenantId : String(tenantId || 'hirenest_hq'),
+      requesterRef: selfService ? identity.userRef : String(requesterRef || `subj_${crypto.randomBytes(3).toString('hex')}`),
+      requesterName: name.trim(),
+      requesterEmail: selfService ? auth.email || '' : String(requesterEmail || '').trim(),
       requestType,
       summary: String(summary).trim(),
       receivedAt: now.toISOString(),
@@ -3821,11 +3892,16 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       notes: 'Request logged in HireNestOS Rights & Grievance Desk.',
     };
 
-    await privacyDb.addRequest(reqRecord);
+    try {
+      await privacyDb.addRequest(reqRecord);
+    } catch {
+      res.status(503).json({ error: 'Could not save the privacy request.' });
+      return;
+    }
 
     await appendPrivacyAuditEvent({
-      actorRef: auth.ok ? auth.userId : reqRecord.requesterRef,
-      actorRole: auth.ok ? auth.role : 'candidate',
+      actorRef: auth.userId,
+      actorRole: auth.role,
       tenantId: reqRecord.tenantId,
       action: 'rights_request_updated',
       resourceType: 'privacy_request',
@@ -3835,12 +3911,12 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     });
 
     privacyDb.saveStore();
-    res.json({ ok: true, request: reqRecord });
+    res.json({ ok: true, request: selfService ? privacyRequestForOwner(reqRecord) : reqRecord });
   });
 
   // 5. Update Rights / Grievance Request & Optionally Trigger Multi-System Erasure Job
   app.post('/api/privacy/requests/update', async (req, res) => {
-    const auth = await authenticateStaffingCaller(req);
+    const auth: PrivacyActor = res.locals.privacyActor;
     const {
       requestId,
       verificationStatus,
@@ -3907,8 +3983,8 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     }
 
     await appendPrivacyAuditEvent({
-      actorRef: auth.ok ? auth.userId : 'hq_privacy_officer',
-      actorRole: auth.ok ? auth.role : 'admin',
+      actorRef: auth.userId,
+      actorRole: auth.role,
       tenantId: target.tenantId,
       action: 'rights_request_updated',
       resourceType: 'privacy_request',
@@ -3947,7 +4023,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
   // 7. Execute / Verify Multi-System Deletion Job
   app.post('/api/privacy/deletion-jobs/run', async (req, res) => {
-    const auth = await authenticateStaffingCaller(req);
+    const auth: PrivacyActor = res.locals.privacyActor;
     const {
       jobId,
       subjectRef,
@@ -4004,8 +4080,8 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     }
 
     await appendPrivacyAuditEvent({
-      actorRef: auth.ok ? auth.userId : 'hq_privacy_engine',
-      actorRole: auth.ok ? auth.role : 'admin',
+      actorRef: auth.userId,
+      actorRole: auth.role,
       tenantId: job.tenantId,
       action: 'deletion_job_executed',
       resourceType: 'deletion_job',
@@ -4020,8 +4096,8 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
   // 8. Server-Side Candidate Sharing & Export Guard (Enforces Tenant Isolation, Consent Check & PII Masking)
   app.post('/api/privacy/sharing-guard/evaluate', async (req, res) => {
+    const auth: PrivacyActor = res.locals.privacyActor;
     const {
-      actorRef = 'usr_recruiter_01',
       actorRole = 'recruiter',
       callerTenantId = 'hirenest_hq',
       targetTenantId = 'hirenest_hq',
@@ -4033,7 +4109,6 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       actionType = 'share_with_client',
       humanRecruiterApproved = true,
     } = req.body as {
-      actorRef?: string;
       actorRole?: string;
       callerTenantId?: string;
       targetTenantId?: string;
@@ -4060,9 +4135,9 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     const latestAck = await privacyDb.findAcknowledgement(candidateRef);
     if (latestAck && latestAck.action === 'withdrawn') {
       const auditEvent = await appendPrivacyAuditEvent({
-        actorRef,
-        actorRole,
-        tenantId: callerTenantId,
+        actorRef: auth.userId,
+        actorRole: auth.role,
+        tenantId: auth.orgId || 'hirenest_hq',
         action: 'unauthorized_share_blocked',
         resourceType: 'submission_packet',
         resourceRef: `${candidateRef}:${requirementId}`,
@@ -4094,9 +4169,9 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
     if (isCrossTenantUnauthorized) {
       const auditEvent = await appendPrivacyAuditEvent({
-        actorRef,
-        actorRole,
-        tenantId: callerTenantId,
+        actorRef: auth.userId,
+        actorRole: auth.role,
+        tenantId: auth.orgId || 'hirenest_hq',
         action: 'unauthorized_share_blocked',
         resourceType: 'candidate_profile',
         resourceRef: candidateRef,
@@ -4123,9 +4198,9 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     // Check 3: Human approval gate & contact masking before stage authorization
     if (!humanRecruiterApproved) {
       const auditEvent = await appendPrivacyAuditEvent({
-        actorRef,
-        actorRole,
-        tenantId: callerTenantId,
+        actorRef: auth.userId,
+        actorRole: auth.role,
+        tenantId: auth.orgId || 'hirenest_hq',
         action: actionType === 'export_csv' ? 'candidate_exported' : 'candidate_shared',
         resourceType: 'submission_packet',
         resourceRef: `${candidateRef}:${requirementId}`,
@@ -4152,9 +4227,9 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
     // Fully authorized share/export
     const auditEvent = await appendPrivacyAuditEvent({
-      actorRef,
-      actorRole,
-      tenantId: callerTenantId,
+      actorRef: auth.userId,
+      actorRole: auth.role,
+      tenantId: auth.orgId || 'hirenest_hq',
       action:
         actionType === 'export_csv'
           ? 'candidate_exported'
@@ -4186,7 +4261,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
   // 9. Log or Update Privacy & Security Incident (Incident & Breach Desk)
   app.post('/api/privacy/incidents', async (req, res) => {
-    const auth = await authenticateStaffingCaller(req);
+    const auth: PrivacyActor = res.locals.privacyActor;
     const {
       incidentId,
       tenantId = 'hirenest_hq',
@@ -4239,8 +4314,8 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
 
     await privacyDb.addIncident(created);
     await appendPrivacyAuditEvent({
-      actorRef: auth.ok ? auth.userId : 'security_officer',
-      actorRole: auth.ok ? auth.role : 'admin',
+      actorRef: auth.userId,
+      actorRole: auth.role,
       tenantId: created.tenantId,
       action: 'incident_logged',
       resourceType: 'privacy_incident',
