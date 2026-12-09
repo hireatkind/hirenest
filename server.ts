@@ -1527,6 +1527,16 @@ async function authenticateStaffingCaller(
           .single();
 
         if (profile && profile.status === 'active' && profile.role !== 'pending') {
+          if (profile.role === 'vendor_admin' || profile.role === 'vendor_recruiter') {
+            // Verify the caller's organisation through their own RLS session.
+            // A raw profile mapping alone cannot grant vendor access.
+            if (!profile.org_id) return { ok: false, status: 403, message: 'Agency membership is required.' };
+            const { data: organization, error } = await userClient.from('organizations')
+              .select('id').eq('id', profile.org_id).maybeSingle();
+            if (error || !organization) {
+              return { ok: false, status: 403, message: 'Agency membership could not be verified.' };
+            }
+          }
           return {
             ok: true,
             userId: userData.user.id,
