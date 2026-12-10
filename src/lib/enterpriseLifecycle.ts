@@ -1037,7 +1037,7 @@ export function evaluateRequirementAccess(params: {
         isDeleted: false,
       };
     }
-    if (!viewerOrgId || meta.mappedClientOrgId !== viewerOrgId) {
+    if (!viewerOrgId || requirement.client_org_id !== viewerOrgId || meta.mappedClientOrgId !== viewerOrgId) {
       return {
         allowed: false,
         reason: 'Requirement is mapped to a different client organization.',
@@ -1111,7 +1111,7 @@ export function isRequirementVisibleToClientOrg(
     | undefined,
   clientOrgId?: string | null
 ): boolean {
-  if (!req || !clientOrgId) return false;
+  if (!req || !clientOrgId || req.client_org_id !== clientOrgId) return false;
   if (isRequirementSoftDeleted(req)) return false;
   const meta = parseRequirementMeta(req);
   if (!meta.isClientMapped || !meta.mappedClientOrgId) return false;

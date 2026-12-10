@@ -32,15 +32,18 @@ export async function fetchSubmissions(params: {
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  let query = supabase
-    .from('submissions')
-    .select(
-      '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)',
-      { count: 'exact' }
-    )
-    .order('created_at', { ascending: false })
-    .range(from, to);
+  if (params.enforceClientGate && !params.clientOrgId) return { data: [], count: 0 };
 
+  const queryFields = params.clientOrgId
+    ? '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id!inner(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)'
+    : '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)';
+  let query = supabase.from('submissions').select(queryFields, { count: 'exact' })
+    .order('created_at', { ascending: false }).range(from, to);
+
+  if (params.clientOrgId) {
+    query = query.eq('requirements.client_org_id', params.clientOrgId)
+      .not('shared_with_client_at', 'is', null);
+  }
   if (params.requirementId) query = query.eq('requirement_id', params.requirementId);
   if (params.candidateId) query = query.eq('candidate_id', params.candidateId);
   if (params.vendorOrgId) query = query.eq('vendor_org_id', params.vendorOrgId);
@@ -48,15 +51,15 @@ export async function fetchSubmissions(params: {
   if (params.source) query = query.eq('source', params.source);
   if (params.isValid !== undefined) query = query.eq('is_valid', params.isValid);
 
-  const { data, error, count } = await query;
+  const { data, error, count } = await query.overrideTypes<Submission[], { merge: false }>();
   if (error) throw error;
-  const rawList = (data || []) as Submission[];
+  const rawList = data || [];
 
   if (params.enforceClientGate || params.clientOrgId) {
     const filtered = rawList.filter((sub) =>
-      isSubmissionApprovedForClientVisibility(sub, params.clientOrgId)
+      sub.requirements && sub.shared_with_client_at && isSubmissionApprovedForClientVisibility(sub, params.clientOrgId)
     );
-    return { data: filtered, count: filtered.length };
+    return { data: filtered, count: count || filtered.length };
   }
 
   return { data: rawList, count: count || 0 };

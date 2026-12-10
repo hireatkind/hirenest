@@ -625,6 +625,7 @@ export const RequirementFormModal: React.FC<{
       const existingTargetId = initialRequirement?.id || savedRequirementRef.current?.id;
       if (existingTargetId) {
         savedReq = await updateRequirement(existingTargetId, {
+          ...(isHq && dbClientOrgId !== initialRequirement?.client_org_id ? { client_org_id: dbClientOrgId } : {}),
           title: values.title,
           description: values.description,
           skills,

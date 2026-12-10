@@ -117,22 +117,6 @@ export async function ensureUnmappedClientOrg(): Promise<string> {
     // ignore
   }
 
-  // Last resort: find any client org
-  try {
-    const { data: anyClient } = await supabase
-      .from('organizations')
-      .select('id')
-      .eq('type', 'client')
-      .limit(1)
-      .maybeSingle();
-    if (anyClient) {
-      _unmappedClientOrgId = anyClient.id;
-      return anyClient.id;
-    }
-  } catch {
-    // ignore
-  }
-
   throw new Error('Could not create or find a client organization for unmapped requirements.');
 }
 
@@ -626,7 +610,8 @@ export interface CreateRequirementInput {
   sourceRef?: string;
 }
 
-export type UpdateRequirementInput = Omit<CreateRequirementInput, 'client_org_id'>;
+export type UpdateRequirementInput = Omit<CreateRequirementInput, 'client_org_id'> &
+  Partial<Pick<CreateRequirementInput, 'client_org_id'>>;
 
 async function createRequirementViaBackend(
   input: Record<string, unknown>
@@ -1173,13 +1158,36 @@ async function updateRequirementViaBackend(
   }
 }
 
+async function verifyClientMappingChange(id: string, nextOrgId: string): Promise<string> {
+  const { data: current, error } = await supabase.from('requirements')
+    .select('client_org_id').eq('id', id).single();
+  if (error) throw error;
+  if (current.client_org_id === nextOrgId) return current.client_org_id;
+
+  const [destination, shared] = await Promise.all([
+    supabase.from('organizations').select('id').eq('id', nextOrgId)
+      .eq('type', 'client').eq('status', 'approved').maybeSingle(),
+    supabase.from('submissions').select('id').eq('requirement_id', id)
+      .not('shared_with_client_at', 'is', null).limit(1),
+  ]);
+  if (destination.error) throw destination.error;
+  if (shared.error) throw shared.error;
+  if (!destination.data) throw new Error('Choose an approved client organisation.');
+  if (shared.data?.length) {
+    throw new Error('This requirement already has profiles shared with a client. Review those submissions before changing its client mapping.');
+  }
+  return current.client_org_id;
+}
+
 export async function updateRequirement(
   id: string,
   input: UpdateRequirementInput
 ): Promise<Requirement> {
-  const inputMeta = parseRequirementMeta(input.currency, input.vendor_visible_budget);
+  const inputMeta = parseRequirementMeta(input.currency, input.vendor_visible_budget, input.client_org_id);
+  const previousClientOrgId = input.client_org_id ? await verifyClientMappingChange(id, input.client_org_id) : null;
 
   const baseFields: Record<string, unknown> = {
+    ...(input.client_org_id ? { client_org_id: input.client_org_id } : {}),
     title: input.title,
     description: input.description,
     skills: input.skills,
@@ -1196,15 +1204,12 @@ export async function updateRequirement(
     vendor_charge_pct: input.vendor_charge_pct ?? null,
   };
 
-  let { data, error } = await supabase
-    .from('requirements')
-    .update(baseFields)
-    .eq('id', id)
-    .select('*')
-    .single();
+  let query = supabase.from('requirements').update(baseFields).eq('id', id);
+  if (previousClientOrgId) query = query.eq('client_org_id', previousClientOrgId);
+  let { data, error } = await query.select('*').single();
 
   // Fallback to backend update endpoint if client RLS or column privilege rejected direct update
-  if (error) {
+  if (error && !input.client_org_id) {
     const backendUpdated = await updateRequirementViaBackend(id, {
       ...baseFields,
       vendor_charge_pct: input.vendor_charge_pct ?? null,
@@ -1254,6 +1259,8 @@ export async function setRequirementClientMapping(params: {
   const nextMappedOrgId = params.isClientMapped
     ? params.mappedClientOrgId || params.requirement.client_org_id
     : null;
+  const nextOrgId = nextMappedOrgId ?? await ensureUnmappedClientOrg();
+  const previousOrgId = await verifyClientMappingChange(params.requirement.id, nextOrgId);
   const nextCurrency = encodeRequirementMetaToCurrency({
     baseCurrency: meta.baseCurrency,
     budgetUnit: meta.budgetUnit || 'LPA',
@@ -1265,26 +1272,13 @@ export async function setRequirementClientMapping(params: {
     ...extrasFromMeta(meta),
   });
 
-  const nextMeta = parseRequirementMeta(
-    nextCurrency,
-    params.requirement.vendor_visible_budget,
-    params.requirement.client_org_id
-  );
-  saveRequirementExtendedCache(params.requirement.id, nextMeta);
-
-  const { data } = await supabase
-    .from('requirements')
-    .update({
-      currency: nextCurrency,
-    })
-    .eq('id', params.requirement.id)
-    .select('*, organizations:client_org_id(id, name)')
-    .maybeSingle();
-
-  const updated = {
-    ...(data ? (data as Requirement) : params.requirement),
-    currency: nextCurrency,
-  };
+  const { data, error } = await supabase.from('requirements')
+    .update({ currency: nextCurrency, client_org_id: nextOrgId })
+    .eq('id', params.requirement.id).eq('client_org_id', previousOrgId)
+    .select('*, organizations:client_org_id(id, name)').single();
+  if (error) throw error;
+  const updated = data as Requirement;
+  saveRequirementExtendedCache(updated.id, parseRequirementMeta(updated));
 
   await syncRequirementMappingWithBackend({
     requirementId: updated.id,

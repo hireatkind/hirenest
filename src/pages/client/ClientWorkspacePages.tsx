@@ -909,6 +909,9 @@ export const ClientRequirementDetailPage: React.FC = () => {
                 {act.label}
               </Button>
             ))}
+            <Link className="text-sm font-medium text-[var(--accent)] underline" to={`/client/candidates?requirementId=${encodeURIComponent(req.id)}`}>
+              View shared candidates
+            </Link>
             {isManager && (
               <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
                 Edit specification
@@ -1089,6 +1092,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [stageFilter, setStageFilter] = useState<SubmissionStage | ''>('');
   const [drawerSubId, setDrawerSubId] = useState<string | null>(null);
+  const requirementId = searchParams.get('requirementId') || undefined;
   const querySubId = searchParams.get('subId') || searchParams.get('submissionId');
 
   React.useEffect(() => {
@@ -1111,10 +1115,11 @@ export const ClientCandidatesReviewPage: React.FC = () => {
   const [evidenceCandId, setEvidenceCandId] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['client_submissions', profile?.org_id, page, stageFilter],
+    queryKey: ['client_submissions', profile?.org_id, page, stageFilter, requirementId],
     queryFn: () =>
       fetchSubmissions({
         page,
+        requirementId,
         stage: stageFilter,
         clientOrgId: profile?.org_id || null,
         enforceClientGate: true,
@@ -1142,6 +1147,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
         description="Evaluate shortlisted candidates validated and shared by HireNest HQ. Manage formal offers in Offers and confirmed joinings in Onboarded."
         actions={
           <div className="flex items-center gap-2">
+            {requirementId && <Link className="text-sm underline" to="/client/candidates" onClick={() => setPage(1)}>All shared candidates</Link>}
             <Button size="sm" variant="outline" onClick={() => navigate('/client/offers')}>
               Offers Desk
             </Button>

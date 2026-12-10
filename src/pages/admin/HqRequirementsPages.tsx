@@ -1875,19 +1875,18 @@ export const HqRequirementDetailPage: React.FC = () => {
                   variant="outline"
                   onClick={async () => {
                     const currentMapped = formatRequirementBudgetWithSubtitle(req).isClientMapped;
+                    if (!currentMapped) {
+                      setEditOpen(true);
+                      return;
+                    }
                     try {
                       await setRequirementClientMapping({
                         requirement: req,
-                        isClientMapped: !currentMapped,
-                        mappedClientOrgId: !currentMapped ? req.client_org_id : null,
+                        isClientMapped: false,
+                        mappedClientOrgId: null,
                       });
                       toast({
-                        title: !currentMapped
-                          ? `Requirement mapped to ${req.organizations?.name || 'client'}`
-                          : 'Requirement unmapped from client portal',
-                        description: !currentMapped
-                          ? 'Now visible in the client workspace.'
-                          : 'Now hidden from clients; eligible vendor sourcing remains unaffected.',
+                        title: 'Requirement unmapped from client portal',
                         tone: 'success',
                       });
                       refreshAll();
@@ -1902,7 +1901,7 @@ export const HqRequirementDetailPage: React.FC = () => {
                 >
                   {formatRequirementBudgetWithSubtitle(req).isClientMapped
                     ? 'Unmap from client (Make internal)'
-                    : `Map to ${req.organizations?.name || 'client'}`}
+                    : 'Choose client'}
                 </Button>
               </div>
             </div>
