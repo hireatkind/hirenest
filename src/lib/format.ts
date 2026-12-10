@@ -1,15 +1,12 @@
 import { format, differenceInMinutes, differenceInHours, parseISO } from 'date-fns';
 import type { SubmissionStage, InterviewRound, RequirementStatus, AppRole, Requirement } from '../types/db';
-import { readCommercial } from './vendorCommercials';
 import {
   parseRequirementMeta,
   formatBudgetDisplay,
   BUDGET_UNIT_METADATA,
 } from './enterpriseLifecycle';
 
-/** Explicit budget choice wins; older requirements inherit their selected GST setting. */
-export function budgetGstSuffix(meta: { budgetTax?: 'inclusive' | 'exclusive' | null; commercial?: string | null }): string {
-  const treatment = meta.budgetTax || readCommercial(meta.commercial)?.tax;
+export function budgetGstSuffix(treatment?: 'inclusive' | 'exclusive' | '' | null): string {
   return treatment === 'inclusive' ? ' + GST' : treatment === 'exclusive' ? ' without GST' : '';
 }
 
@@ -91,7 +88,7 @@ export function formatCurrency(amount: number | null | undefined, currency = 'IN
         budgetMin: meta.budgetMin,
         budgetMax: meta.budgetMax,
         baseCurrency: meta.baseCurrency,
-      }).formatted + budgetGstSuffix(meta);
+      }).formatted + budgetGstSuffix(meta.budgetTax);
     }
   }
 
@@ -157,7 +154,7 @@ export function formatRequirementBudgetWithSubtitle(
     workingDaysPerMonth: meta.workingDaysPerMonth,
   });
   return {
-    formatted: display.formatted + budgetGstSuffix(meta),
+    formatted: display.formatted + budgetGstSuffix(meta.budgetTax),
     subtitle: display.subtitle,
     unit: display.unit,
     isClientMapped: meta.isClientMapped,

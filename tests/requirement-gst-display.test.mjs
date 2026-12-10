@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {encodeRequirementMetaToCurrency,parseRequirementMeta,extrasFromMeta} from '../src/lib/enterpriseLifecycle.ts';
-import {formatRequirementBudgetWithSubtitle,formatCurrency} from '../src/lib/format.ts';
+import {budgetGstSuffix,formatRequirementBudgetWithSubtitle,formatCurrency} from '../src/lib/format.ts';
 import {VendorCommercialSummary,VendorPaymentTermsCard} from '../src/components/domain/VendorCommercialSummary.tsx';
 const commercial=JSON.stringify({version:1,mode:'percentage',charge:'8.33',vendorPercent:'50',gstPercent:'18',tax:'inclusive'});
 const requirement=(budgetTax)=>({id:'test',client_org_id:'',vendor_visible_budget:10,employment_type:'full_time',currency:encodeRequirementMetaToCurrency({isClientMapped:false,budgetUnit:'LPA',budgetMode:'fixed',budgetMin:10,budgetMax:10,commercial,budgetTax})});
@@ -11,9 +11,17 @@ test('posted budget labels are visible in the main amount',()=>{
  assert.match(formatRequirementBudgetWithSubtitle(requirement('inclusive')).formatted,/\+ GST$/);
  assert.match(formatRequirementBudgetWithSubtitle(requirement('exclusive')).formatted,/without GST$/);
 });
-test('legacy budget inherits requirement GST when no budget override is set',()=>{
+test('an unspecified budget GST setting never inherits commission GST',()=>{
+ assert.equal(budgetGstSuffix(''), '');
+ for (const tax of ['inclusive', 'exclusive']) {
+  const req = {...requirement(null), vendor_visible_budget: 35, currency: encodeRequirementMetaToCurrency({
+   isClientMapped: false, budgetUnit: 'LPA', budgetMode: 'fixed', budgetMin: 35, budgetMax: 35,
+   commercial: JSON.stringify({...JSON.parse(commercial), tax}),
+  })};
+  assert.equal(formatRequirementBudgetWithSubtitle(req).formatted, '₹35 LPA');
+  assert.equal(formatCurrency(35, req.currency), '₹35 LPA');
+ }
  const req=requirement(null);
- assert.match(formatRequirementBudgetWithSubtitle(req).formatted,/\+ GST$/);
  const html=renderToStaticMarkup(React.createElement(VendorCommercialSummary,{requirement:req,compact:true}));
  assert.match(html,/Vendor service fee: 4.165%/); assert.match(html,/\+ GST \(18%\)/); assert.doesNotMatch(html,/HireNest|8.33%|Net:|Total:/);
 });
