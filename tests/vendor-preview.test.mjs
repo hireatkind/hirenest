@@ -73,3 +73,41 @@ test('View as Vendor uses fresh approved preferences and active shares for lists
     supabase.auth.getSession = originalGetSession;
   }
 });
+
+test('publishing and syncing share only with approved agencies and never write membership', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const req = requirement('shared', 'it');
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'https://test.invalid');
+    const method = init?.method || 'GET';
+    calls.push({ url, method, body: init?.body && JSON.parse(init.body) });
+    if (url.pathname.endsWith('/organizations')) {
+      return Response.json([{ id: 'approved-agency' }]);
+    }
+    if (url.pathname.endsWith('/requirements')) {
+      return Response.json(url.searchParams.has('id') ? req : [req]);
+    }
+    return Response.json(null);
+  };
+  try {
+    const { publishAndShareRequirementWithAllVendors, syncAllOpenRequirementsWithVendors } =
+      await import('../src/api/requirements.ts');
+    await publishAndShareRequirementWithAllVendors({ requirementId: req.id });
+    await syncAllOpenRequirementsWithVendors();
+
+    const orgReads = calls.filter(({ url }) => url.pathname.endsWith('/organizations'));
+    assert.equal(orgReads.length, 2);
+    for (const { url, method } of orgReads) {
+      assert.equal(method, 'GET');
+      assert.equal(url.searchParams.get('status'), 'eq.approved');
+      assert.equal(url.searchParams.get('type'), 'eq.vendor');
+    }
+    const shares = calls.filter(({ url }) => url.pathname.endsWith('/share_requirement_with_vendors'));
+    assert.equal(shares.length, 2);
+    for (const { body } of shares) assert.deepEqual(body.p_vendor_org_ids, ['approved-agency']);
+    assert.equal(calls.some(({ url }) => /\/(profiles|admin_assign_user)$/.test(url.pathname)), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

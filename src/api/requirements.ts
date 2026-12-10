@@ -234,77 +234,14 @@ async function fetchVendorCatalogFromBackend(vendorOrgId?: string): Promise<{
   }
 }
 
-/**
- * Ensures at least one approved vendor organization exists and that all vendor users
- * (vendor_admin / vendor_recruiter) are assigned to an approved vendor organization.
- */
-async function ensureApprovedVendorOrganizations(): Promise<string[]> {
-  try {
-    const { data: existingVendorOrgs } = await supabase
-      .from('organizations')
-      .select('id, name, status, type')
-      .eq('type', 'vendor');
-
-    let vendorOrgs = existingVendorOrgs || [];
-
-    // Check vendor profiles in case a vendor user was created without a vendor org
-    const { data: vendorProfiles } = await supabase
-      .from('profiles')
-      .select('id, full_name, role, org_id, requested_company, status')
-      .in('role', ['vendor_admin', 'vendor_recruiter']);
-
-    if (vendorOrgs.length === 0) {
-      const firstVendorUser = (vendorProfiles || [])[0];
-      const defaultVendorName =
-        firstVendorUser?.requested_company?.trim() ||
-        firstVendorUser?.full_name?.trim() ||
-        'Vendor Test Agency';
-      const { data: createdOrg } = await supabase
-        .from('organizations')
-        .insert({
-          name: defaultVendorName,
-          type: 'vendor',
-          status: 'approved',
-          sla_tier: 'standard',
-        })
-        .select('id, name, status, type')
-        .single();
-      if (createdOrg) {
-        vendorOrgs = [createdOrg];
-      }
-    } else {
-      const unapprovedIds = vendorOrgs
-        .filter((v) => v.status !== 'approved')
-        .map((v) => v.id);
-      if (unapprovedIds.length > 0) {
-        await supabase
-          .from('organizations')
-          .update({ status: 'approved' })
-          .in('id', unapprovedIds);
-      }
-    }
-
-    const vendorOrgIds = vendorOrgs.map((v) => v.id);
-    if (vendorOrgIds.length > 0 && vendorProfiles && vendorProfiles.length > 0) {
-      const vendorOrgIdSet = new Set(vendorOrgIds);
-      for (const vp of vendorProfiles) {
-        if (!vp.org_id || !vendorOrgIdSet.has(vp.org_id)) {
-          await supabase
-            .rpc('admin_assign_user', {
-              p_user_id: vp.id,
-              p_role: vp.role,
-              p_org_id: vendorOrgIds[0],
-              p_status: 'active',
-            })
-            .then(() => undefined, () => undefined);
-        }
-      }
-    }
-
-    return vendorOrgIds;
-  } catch {
-    return [];
-  }
+async function fetchApprovedVendorOrganizationIds(): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('type', 'vendor')
+    .eq('status', 'approved');
+  if (error) throw error;
+  return (data || []).map((org) => org.id);
 }
 
 async function transitionRequirementToOpen(requirementId: string): Promise<boolean> {
@@ -343,8 +280,7 @@ async function transitionRequirementToOpen(requirementId: string): Promise<boole
 }
 
 /**
- * Ensures all vendor agencies are approved and publishes + shares a requirement
- * with all vendor agencies so vendors immediately see it in their workspace.
+ * Publishes and shares a requirement with approved vendor agencies.
  */
 export async function publishAndShareRequirementWithAllVendors(params: {
   requirementId: string;
@@ -354,8 +290,8 @@ export async function publishAndShareRequirementWithAllVendors(params: {
     // 1. Transition requirement to 'open' if not already open
     await transitionRequirementToOpen(params.requirementId);
 
-    // 2. Ensure all vendor organizations are approved and vendor users are linked
-    const allVendorIds = await ensureApprovedVendorOrganizations();
+    // 2. Fetch approved vendor organizations
+    const allVendorIds = await fetchApprovedVendorOrganizationIds();
 
     if (allVendorIds.length > 0) {
       await supabase
@@ -392,7 +328,7 @@ export async function publishAndShareRequirementWithAllVendors(params: {
 
 /**
  * Automatically publishes draft/pending requirements to 'open' and shares all open
- * requirements with all vendor organizations in the workspace.
+ * requirements with approved vendor organizations in the workspace.
  */
 export async function syncAllOpenRequirementsWithVendors(): Promise<{
   publishedCount: number;
@@ -402,8 +338,8 @@ export async function syncAllOpenRequirementsWithVendors(): Promise<{
   let sharedRequirementCount = 0;
 
   try {
-    // 1. Ensure vendor orgs exist, are approved, and vendor users are assigned to them
-    const allVendorIds = await ensureApprovedVendorOrganizations();
+    // 1. Fetch approved vendor organizations
+    const allVendorIds = await fetchApprovedVendorOrganizationIds();
 
     // 2. Fetch all requirements visible to HQ
     const { data: allReqs } = await supabase
