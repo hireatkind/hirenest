@@ -1,11 +1,18 @@
 import { format, differenceInMinutes, differenceInHours, parseISO } from 'date-fns';
-import type { SubmissionStage, InterviewRound, RequirementStatus, AppRole, Requirement } from '../types/db';
+import type { EmploymentType, SubmissionStage, InterviewRound, RequirementStatus, AppRole, Requirement } from '../types/db';
 import { readCommercial } from './vendorCommercials';
 import {
   parseRequirementMeta,
   formatBudgetDisplay,
   BUDGET_UNIT_METADATA,
 } from './enterpriseLifecycle';
+
+export const REQUIREMENT_ROLE_TYPE_LABELS: Record<EmploymentType, string> = {
+  full_time: 'FTE',
+  contract: 'C2C',
+  contract_to_hire: 'C2H',
+  part_time: 'Part time',
+};
 
 /** Explicit budget choice wins; older requirements inherit their selected GST setting. */
 export function budgetGstSuffix(meta: { budgetTax?: 'inclusive' | 'exclusive' | null; commercial?: string | null }): string {

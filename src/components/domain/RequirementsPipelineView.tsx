@@ -1,6 +1,6 @@
 import { VendorCommercialSummary } from './VendorCommercialSummary';
 import React, { useMemo } from 'react';
-import { formatExperienceRange } from '../../lib/format';
+import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
 import {
   Briefcase,
   Building2,
@@ -280,11 +280,7 @@ export const RequirementsPipelineGrid: React.FC<{
                         </span>
                         {req.employment_type && (
                           <span className="font-mono text-[10px] uppercase text-[var(--text-tertiary)]">
-                            {req.employment_type === 'contract_to_hire'
-                              ? 'C2H'
-                              : req.employment_type === 'full_time'
-                                ? 'FTE'
-                                : req.employment_type.replace(/_/g, ' ')}
+                            {REQUIREMENT_ROLE_TYPE_LABELS[req.employment_type] ?? '—'}
                           </span>
                         )}
                       </div>

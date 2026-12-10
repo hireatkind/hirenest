@@ -2,7 +2,7 @@ import { VendorCommercialSummary } from '../../components/domain/VendorCommercia
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
 import React, { useMemo, useState } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
-import { formatExperienceRange } from '../../lib/format';
+import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
 import { RequirementRibbon } from '../../components/domain/RequirementRibbon';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1003,6 +1003,12 @@ export const ClientRequirementDetailPage: React.FC = () => {
             <div className="py-2 flex justify-between gap-2">
               <dt className="text-[12px] text-[var(--text-secondary)]">Status</dt>
               <dd><RequirementStatusBadge status={req.status} /></dd>
+            </div>
+            <div className="py-2 flex justify-between gap-2">
+              <dt className="text-[12px] text-[var(--text-secondary)]">Role Type</dt>
+              <dd className="font-medium text-[var(--text-primary)]">
+                {REQUIREMENT_ROLE_TYPE_LABELS[req.employment_type] ?? '—'}
+              </dd>
             </div>
             <div className="py-2 flex justify-between gap-2">
               <dt className="text-[12px] text-[var(--text-secondary)]">Budget</dt>

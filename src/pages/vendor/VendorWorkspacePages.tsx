@@ -6,7 +6,7 @@ import { NOTICE_OPTIONS } from '../../lib/onboarding';
 import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmploymentPanel';
 import React, { useState, useMemo } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
-import { formatExperienceRange } from '../../lib/format';
+import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
 import { displayClientName } from '../../lib/clientIdentity';
 import {
   RequirementRibbon,
@@ -1374,6 +1374,12 @@ export const VendorRequirementDetailPage: React.FC = () => {
             Key facts
           </h3>
           <dl className="divide-y divide-[var(--border)] text-[13px]">
+            <div className="py-2 flex justify-between gap-2">
+              <dt className="text-[12px] text-[var(--text-secondary)]">Role Type</dt>
+              <dd className="font-medium text-[var(--text-primary)]">
+                {REQUIREMENT_ROLE_TYPE_LABELS[req.employment_type] ?? '—'}
+              </dd>
+            </div>
             <div className="py-2 flex justify-between gap-2">
               <dt className="text-[12px] text-[var(--text-secondary)]">Budget</dt>
               <dd className="text-right">

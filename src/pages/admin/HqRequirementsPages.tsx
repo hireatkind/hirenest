@@ -1,7 +1,7 @@
 import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { usePersistedState } from '../../lib/usePersistedState';
-import { formatExperienceRange } from '../../lib/format';
+import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
 import { fetchCandidateHistory, PAST_OUTCOME_LABEL } from '../../lib/candidateHistory';
 import {
   RequirementRibbon,
@@ -2525,9 +2525,9 @@ export const HqRequirementDetailPage: React.FC = () => {
               <span className="capitalize text-[var(--text-primary)]">{req.work_mode}</span>
             </div>
             <div className="py-2 flex justify-between gap-2">
-              <span className="text-[var(--text-secondary)]">Employment</span>
-              <span className="capitalize text-[var(--text-primary)]">
-                {req.employment_type.replace(/_/g, ' ')}
+              <span className="text-[var(--text-secondary)]">Role Type</span>
+              <span className="font-medium text-[var(--text-primary)]">
+                {REQUIREMENT_ROLE_TYPE_LABELS[req.employment_type] ?? '—'}
               </span>
             </div>
             <div className="py-2 flex justify-between gap-2">
