@@ -23,7 +23,11 @@ async function api(path:string,init:RequestInit={}) {
       : response.status>=500
         ? 'Vendor reactivation service is unavailable. Check the server logs or retry shortly.'
         : 'The request could not be completed.';
-    throw new Error(`${body?.error||fallback} (HTTP ${response.status})`);
+    const error = new Error(body?.error || fallback);
+    if (response.status === 429 && typeof body?.feedbackUrl === 'string' && typeof body?.email === 'string') {
+      throw Object.assign(error, { feedbackUrl: body.feedbackUrl as string, email: body.email as string });
+    }
+    throw error;
   }
   if(!body)throw new Error('Vendor reactivation API returned an unexpected response. Check the server deployment.');
   return body;
@@ -35,7 +39,20 @@ export const VendorReactivationPage:React.FC=()=>{
   const {toast}=useToast(); const qc=useQueryClient(); const [reason,setReason]=useState<Record<string,string>>({}); const [callTime,setCallTime]=useState<Record<string,string>>({});
   const query=useQuery({queryKey:['vendor-reactivation'],queryFn:()=>api('/api/admin/vendor-reactivation') as Promise<DashboardData>});
   const refresh=()=>qc.invalidateQueries({queryKey:['vendor-reactivation']});
-  const send=useMutation({mutationFn:(orgId:string)=>api('/api/admin/vendor-reactivation/send',{method:'POST',body:JSON.stringify({orgId})}),onSuccess:()=>{toast({title:'Feedback email sent',tone:'success'});refresh();},onError:e=>toast({title:'Email not sent',description:(e as Error).message,tone:'error'})});
+  const [manualDelivery, setManualDelivery] = useState<{ orgId: string; feedbackUrl: string; email: string } | null>(null);
+  const send = useMutation({
+    mutationFn: (orgId: string) => api('/api/admin/vendor-reactivation/send', { method: 'POST', body: JSON.stringify({ orgId }) }),
+    onMutate: () => setManualDelivery(null),
+    onSuccess: () => {
+      toast({ title: 'Feedback email sent', tone: 'success' });
+      void refresh();
+    },
+    onError: (error: Error & { feedbackUrl?: string; email?: string }, orgId) => {
+      if (error.feedbackUrl && error.email) setManualDelivery({ orgId, feedbackUrl: error.feedbackUrl, email: error.email });
+      toast({ title: 'Email not sent', description: error.message, tone: 'error' });
+      void refresh();
+    },
+  });
   const call=useMutation({mutationFn:({id,completed,scheduledAt}:{id:string;completed?:boolean;scheduledAt?:string})=>api(`/api/admin/vendor-reactivation/${id}/call`,{method:'PATCH',body:JSON.stringify({completed,scheduledAt})}),onSuccess:()=>{toast({title:'Onboarding call updated',tone:'success'});refresh();},onError:e=>toast({title:'Could not update call',description:(e as Error).message,tone:'error'})});
   const reactivate=useMutation({mutationFn:({id,days}:{id:string;days:number})=>api(`/api/admin/vendor-reactivation/${id}/reactivate`,{method:'POST',body:JSON.stringify({days,reason:reason[id]||''})}),onSuccess:()=>{toast({title:'Vendor trial reactivated',tone:'success'});refresh();},onError:e=>toast({title:'Reactivation not approved',description:(e as Error).message,tone:'error'})});
   const stats=query.data?.stats;
@@ -55,7 +72,14 @@ export const VendorReactivationPage:React.FC=()=>{
       const latest=v.latestInvite; const f=latest?.feedback;
         return <article key={v.id} className="rounded-xl border border-slate-200 p-4 md:p-5">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start"><div><div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold text-slate-900">{v.name}</h3><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${latest?.status==='reactivated'?'bg-emerald-50 text-emerald-700':v.expired?'bg-rose-50 text-rose-700':'bg-amber-50 text-amber-800'}`}>{latest?.status==='reactivated'?'Reactivated':v.expired?'Trial expired':'Expires soon'}</span></div><p className="mt-1 text-sm text-slate-600">{v.contactName}{v.email?` · ${v.email}`:' · No contact email'}</p><p className="mt-1 text-xs text-slate-500">Trial expiry: {shortDate(v.trialEndsAt)}</p></div><div className="flex flex-wrap gap-2">{v.email&&(!f||(latest?.status==='reactivated'&&v.expired&&latest.reactivation_days===30))&&<Button size="sm" onClick={()=>send.mutate(v.id)} disabled={send.isPending}><Send size={14} className="mr-1.5"/>{latest?'Start feedback cycle':'Send feedback email'}</Button>}</div></div>
-          {latest&&<div className="mt-4 rounded-lg bg-slate-50 p-4"><div className="flex flex-wrap justify-between gap-2 text-sm"><span className="font-medium text-slate-800">Latest invitation: {nice(latest.status)}</span><span className="text-slate-500">Sent {shortDate(latest.created_at)}</span></div>
+          {manualDelivery?.orgId === v.id && (
+            <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+              <p>Send this feedback link to {manualDelivery.email} from your HireNest mailbox.</p>
+              <input aria-label="Vendor feedback link" readOnly value={manualDelivery.feedbackUrl}
+                onFocus={(event) => event.currentTarget.select()} className="w-full rounded border border-slate-300 px-2 py-1.5" />
+            </div>
+          )}
+          {latest&&<div className="mt-4 rounded-lg bg-slate-50 p-4"><div className="flex flex-wrap justify-between gap-2 text-sm"><span className="font-medium text-slate-800">Latest invitation: {nice(latest.status)}</span><span className="text-slate-500">{latest.status === 'send_failed' ? 'Attempted' : 'Sent'} {shortDate(latest.created_at)}</span></div>
             {f?<div className="mt-4 grid gap-4 md:grid-cols-2"><div className="space-y-2 text-sm"><p><span className="font-medium">Trial experience:</span> {nice(f.trial_exploration)}</p><p><span className="font-medium">Biggest challenge:</span> {nice(f.biggest_challenge)}</p><p><span className="font-medium">Wants onboarding call:</span> {f.wants_onboarding_call?'Yes':'No'}</p>{f.wants_onboarding_call&&<p><span className="font-medium">Contact:</span> {f.contact_number} {f.preferred_call_time&&`· ${f.preferred_call_time}`}</p>}</div><div className="space-y-2 text-sm"><p><span className="font-medium">Suggestion 1:</span> {f.feature_suggestion_one}</p><p><span className="font-medium">Suggestion 2:</span> {f.feature_suggestion_two}</p>{f.additional_feedback&&<p><span className="font-medium">More feedback:</span> {f.additional_feedback}</p>}</div></div>:<p className="mt-3 text-sm text-slate-600">Waiting for feedback response.</p>}
             {f&&<div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">{f.wants_onboarding_call&&!latest.onboarding_call_completed_at&&<><input aria-label="Onboarding call date and time" type="datetime-local" value={callTime[latest.id]||''} onChange={e=>setCallTime({...callTime,[latest.id]:e.target.value})} className="rounded-md border border-slate-300 px-3 py-2 text-sm"/><Button size="sm" variant="outline" onClick={()=>call.mutate({id:latest.id,scheduledAt:new Date(callTime[latest.id]).toISOString()})} disabled={!callTime[latest.id]||call.isPending}>Schedule call</Button><Button size="sm" variant="outline" onClick={()=>call.mutate({id:latest.id,completed:true})} disabled={call.isPending}><CalendarCheck size={14} className="mr-1.5"/>Mark onboarding complete</Button></>}{latest.onboarding_call_completed_at&&<span className="inline-flex items-center gap-1 text-sm text-emerald-700"><CheckCircle2 size={15}/> Onboarding complete</span>}
               {!latest.reactivated_at&&<><input aria-label="Reactivation approval reason" value={reason[latest.id]||''} onChange={e=>setReason({...reason,[latest.id]:e.target.value})} placeholder="Approval reason" className="min-w-40 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm"/><Button size="sm" variant="outline" onClick={()=>reactivate.mutate({id:latest.id,days:14})} disabled={Boolean(f.wants_onboarding_call&&!latest.onboarding_call_completed_at)||!reason[latest.id]?.trim()||reactivate.isPending}>Reactivate 14 days</Button></>}

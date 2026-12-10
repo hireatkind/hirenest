@@ -3201,30 +3201,46 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
   app.post('/api/admin/vendor-reactivation/send', async (req,res) => {
     const auth=await authenticateStaffingCaller(req,{strict:true});
     if(!auth.ok||auth.role!=='admin'){res.status(403).json({error:'Admin access required.'});return;}
+    res.set('Cache-Control', 'no-store');
     const orgId=String(req.body?.orgId||''); const db=getSupabaseAdmin();
     if(!orgId||!db){res.status(400).json({error:'Choose a vendor with an active contact email.'});return;}
     const {data:org,error}=await db.from('organizations').select('id,name,status,contact_name,contact_email,primary_contact_user_id').eq('id',orgId).eq('type','vendor').eq('status','approved').single();
     if(error||!org){res.status(404).json({error:'Approved vendor organization not found.'});return;}
     let person:any=null;
-    if(org.primary_contact_user_id){const result=await db.from('profiles').select('full_name,email').eq('id',org.primary_contact_user_id).eq('status','active').maybeSingle();person=result.data;}
+    if(org.primary_contact_user_id){const result=await db.from('profiles').select('full_name,email').eq('id',org.primary_contact_user_id).eq('org_id',orgId).eq('status','active').maybeSingle();person=result.data;}
     if(!person?.email){const result=await db.from('profiles').select('full_name,email').eq('org_id',orgId).eq('status','active').in('role',['vendor_admin','vendor_recruiter']).order('created_at',{ascending:true}).limit(1).maybeSingle();person=result.data;}
     const email=String(person?.email||org.contact_email||'').trim(); if(!email){res.status(400).json({error:'This vendor has no deliverable contact email.'});return;}
+    const {data:sub}=await db.from('account_subscriptions').select('trial_ends_at,plan_id,subscription_status').eq('account_id',orgId).maybeSingle();
+    if(!sub||sub.plan_id!=='free_trial'||sub.subscription_status==='active'){res.status(409).json({error:'Only inactive free-trial vendor accounts can receive this campaign.'});return;}
     const token=crypto.randomBytes(32).toString('hex'); const tokenHash=crypto.createHash('sha256').update(token).digest('hex');
     const {data:invite,error:insertError}=await db.from('vendor_reactivation_invites').insert({org_id:orgId,invited_email:email,token_hash:tokenHash,sent_by:auth.userId}).select('id').single();
     if(insertError||!invite){res.status(400).json({error:insertError?.message||'Could not create feedback invitation.'});return;}
     const base=(process.env.APP_BASE_URL||process.env.APP_URL||'https://os.hirenestworkforce.com').replace(/\/$/,'');
     const url=`${base}/reactivate-vendor/${token}`; const safeName=String(person?.full_name||org.contact_name||org.name).replace(/[<>"&]/g,'');
-    const {data:sub}=await db.from('account_subscriptions').select('trial_ends_at,plan_id,subscription_status').eq('account_id',orgId).maybeSingle();
-    if(!sub||sub.plan_id!=='free_trial'||sub.subscription_status==='active'){res.status(409).json({error:'Only inactive free-trial vendor accounts can receive this campaign.'});return;}
     const trialCopy=sub?.trial_ends_at&&new Date(sub.trial_ends_at).getTime()>Date.now()?'Your complimentary HireNestOS trial is ending soon.':'Your complimentary HireNestOS trial has ended.';
     const html=`<div style="font-family:Arial,sans-serif;max-width:620px;color:#17233b;line-height:1.6"><h2>Help us improve HireNestOS</h2><p>Hi ${safeName},</p><p>Greetings from HireNest Workforce. ${trialCopy} We would value a few minutes of feedback about the requirements, candidate submissions, and your experience using the platform.</p><p>Please use the short form to tell us what worked, what was difficult, and which two improvements would help your recruitment business most.</p><p><a href="${url}" style="display:inline-block;background:#2459d3;color:#fff;text-decoration:none;padding:12px 18px;border-radius:8px">Share feedback</a></p><p>After your feedback and a short onboarding session, we can offer a complimentary 14-day reactivation. Selected strategic partners may be considered for an additional 30 days based on active usage and engagement.</p><p>If you would like a personal walkthrough, request a call in the form and share a convenient number and time.</p><p>Best regards,<br>Team HireNest<br>HireNest Workforce Pvt. Ltd.<br><a href="https://os.hirenestworkforce.com">os.hirenestworkforce.com</a> · <a href="https://www.hirenestworkforce.com">hirenestworkforce.com</a></p></div>`;
     try {
       const sent=await sendNotificationEmailViaSmtp({to:[email],subject:'Help us improve HireNestOS — share your feedback',html,from:'admin@hirenestworkforce.com'});
-      if((sent as any)?.ok===false)throw new Error((sent as any).error||'Email delivery failed.');
+      if (!sent.ok) {
+        const deliveryError = sent.error || 'Email delivery failed.';
+        const { error: recordError } = await db.from('vendor_reactivation_invites')
+          .update({ status: 'send_failed', delivery_error: deliveryError }).eq('id', invite.id);
+        if (recordError) throw recordError;
+        if (sent.channel === 'resend' && deliveryError.includes('monthly_quota_exceeded')) {
+          res.status(429).json({
+            error: 'The monthly email quota has been reached.',
+            feedbackUrl: url,
+            email,
+          });
+          return;
+        }
+        res.status(502).json({ error: 'Email delivery failed. Check the mail configuration and try again.' });
+        return;
+      }
       res.json({ok:true,inviteId:invite.id,email});
     } catch(err) {
       await db.from('vendor_reactivation_invites').update({status:'send_failed',delivery_error:err instanceof Error?err.message:'Email delivery failed'}).eq('id',invite.id);
-      res.status(502).json({error:err instanceof Error?err.message:'Email delivery failed.'});
+      res.status(502).json({error:'Email delivery failed. Check the mail configuration and try again.'});
     }
   });
 
