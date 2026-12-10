@@ -186,6 +186,7 @@ export const SignInPage: React.FC = () => {
     try {
       const cleanEmail = values.email.trim();
       let user = null;
+      let accessToken: string | undefined;
 
       try {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -194,6 +195,7 @@ export const SignInPage: React.FC = () => {
         });
         if (error) throw error;
         user = data.user;
+        accessToken = data.session?.access_token;
       } catch (directErr) {
         const errStr = String(
           (directErr as { message?: string })?.message || directErr || ''
@@ -218,6 +220,7 @@ export const SignInPage: React.FC = () => {
           if (json.session) {
             await supabase.auth.setSession(json.session);
             user = json.user;
+            accessToken = json.session.access_token;
           }
         } else {
           throw directErr;
@@ -228,16 +231,17 @@ export const SignInPage: React.FC = () => {
         await refreshProfile();
         let prof = null;
         try {
-          const { data } = await supabase
+          const { data, error } = await supabase
             .from('profiles')
             .select('role, status')
             .eq('id', user.id)
             .maybeSingle();
+          if (error) throw error;
           prof = data;
         } catch {
           // Fallback to /api/auth/profile if direct Supabase read is blocked
           try {
-            const res = await fetch(`/api/auth/profile?userId=${encodeURIComponent(user.id)}`);
+            const res = await fetch('/api/auth/profile', { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
             if (res.ok) {
               const pData = await res.json();
               prof = pData.profile || null;

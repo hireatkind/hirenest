@@ -61,7 +61,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  const loadProfileAndOrg = useCallback(async (userId: string) => {
+  const loadProfileAndOrg = useCallback(async (userId: string, accessToken: string) => {
     try {
       // Never trust user_metadata for role; read role & status from public.profiles
       let typedProfile: Profile | null = null;
@@ -92,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // If direct Supabase read failed or was blocked by client network / CORS / adblocker:
       if (!typedProfile) {
         try {
-          const res = await fetch(`/api/auth/profile?userId=${encodeURIComponent(userId)}`);
+          const res = await fetch('/api/auth/profile', { headers: { Authorization: `Bearer ${accessToken}` } });
           if (res.ok) {
             const backendData = await res.json();
             if (backendData.ok && backendData.profile) {
@@ -125,7 +125,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!mounted) return;
       setSession(initialSession);
       if (initialSession?.user) {
-        await loadProfileAndOrg(initialSession.user.id);
+        await loadProfileAndOrg(initialSession.user.id, initialSession.access_token);
       }
       if (mounted) setLoading(false);
     });
@@ -142,7 +142,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setLoading(false);
         return;
       }
-      await loadProfileAndOrg(currentSession.user.id);
+      await loadProfileAndOrg(currentSession.user.id, currentSession.access_token);
       if (mounted) setLoading(false);
     });
 
@@ -154,9 +154,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshProfile = useCallback(async () => {
     if (session?.user?.id) {
-      await loadProfileAndOrg(session.user.id);
+      await loadProfileAndOrg(session.user.id, session.access_token);
     }
-  }, [session?.user?.id, loadProfileAndOrg]);
+  }, [session?.user?.id, session?.access_token, loadProfileAndOrg]);
 
   const startImpersonating = useCallback(
     (targetOrg: Organization) => {

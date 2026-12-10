@@ -1865,22 +1865,22 @@ async function startServer() {
   });
 
   app.get('/api/auth/profile', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
     try {
-      const sb = getSupabaseAdmin();
-      if (!sb) {
-        return res.status(500).json({ ok: false, error: 'Database unconfigured' });
+      const sb = buildAuthedSupabase(req);
+      if (!sb) return res.status(401).json({ ok: false, error: 'Authentication required' });
+
+      const token = req.headers.authorization!.slice('Bearer '.length).trim();
+      const { data, error } = await sb.auth.getUser(token);
+      if (error || !data.user) {
+        return res.status(401).json({ ok: false, error: 'Authentication required' });
       }
 
-      let userId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
-      if (!userId) {
-        const auth = await authenticateStaffingCaller(req);
-        if (auth.ok) {
-          userId = auth.userId;
-        }
-      }
-
-      if (!userId) {
-        return res.status(400).json({ ok: false, error: 'User ID required' });
+      // Allow a signed-in user to load their own profile, including pending
+      // accounts. Organisation visibility remains subject to database policies.
+      const userId = data.user.id;
+      if (req.query.userId !== undefined && req.query.userId !== userId) {
+        return res.status(403).json({ ok: false, error: 'Profile access denied' });
       }
 
       const { data: profile, error: profErr } = await sb
