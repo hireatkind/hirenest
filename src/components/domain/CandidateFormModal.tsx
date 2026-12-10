@@ -14,8 +14,6 @@ import {
 } from '../ui/kit';
 import { DuplicateDialog } from './DuplicateDialog';
 import {
-  checkCandidateDuplicate,
-  createCandidateRpc,
   createBulkCandidateRpc,
   finishBulkCandidateMatches,
   uploadCandidateResume,
@@ -398,7 +396,7 @@ export const CandidateFormModal: React.FC<{
         // The create RPC performs the duplicate check atomically. A timed-out
         // request can be retried safely because the same resume hash/contact
         // resolves to the existing candidate if the first call committed.
-        let result: Awaited<ReturnType<typeof createCandidateRpc>>;
+        let result: Awaited<ReturnType<typeof createBulkCandidateRpc>>;
         try {
           result = await createBulkCandidateRpc(createParams);
         } catch (error) {
@@ -531,21 +529,9 @@ export const CandidateFormModal: React.FC<{
       const effectiveEmail = omitContact ? null : values.email.trim() || null;
       const effectivePhone = omitContact ? null : values.phone.trim() || null;
 
-      const dupCheck = await checkCandidateDuplicate({
-        p_email: effectiveEmail,
-        p_phone: effectivePhone,
-        p_resume_hash: resumeHash || null,
-      });
-
-      if (dupCheck?.is_duplicate) {
-        setDupMatchType(dupCheck.match_type || 'email / phone / resume_hash');
-        setDupOpen(true);
-        setSubmitting(false);
-        return;
-      }
-
       validateCandidateEmployment(employment);
-      const result = await createCandidateRpc({
+      // Commit the profile before computing matches, as with bulk uploads.
+      const result = await createBulkCandidateRpc({
         p_employment: candidateEmploymentPayload(employment),
         p_full_name: values.full_name,
         p_email: effectiveEmail,
@@ -566,8 +552,13 @@ export const CandidateFormModal: React.FC<{
         return;
       }
 
+      const saveWarnings: string[] = [];
       if (resumeFile && resumeHash) {
-        await uploadCandidateResume(result.candidate_id, resumeFile, resumeHash, { reparse: false });
+        try {
+          await uploadCandidateResume(result.candidate_id, resumeFile, resumeHash, { reparse: false });
+        } catch (error) {
+          saveWarnings.push(`Resume upload failed. ${mapSupabaseError(error)}`);
+        }
       }
 
       // Admin: map candidate to selected vendor org after creation
@@ -600,12 +591,21 @@ export const CandidateFormModal: React.FC<{
         }).catch(() => undefined);
       }
 
+      void finishBulkCandidateMatches(result.candidate_id).catch(() => {
+        toast({
+          title: 'Candidate saved',
+          description: 'Candidate matching is still pending.',
+          tone: 'info',
+        });
+      });
+
+      if (result.employment_saved === false) {
+        saveWarnings.push(result.employment_message || 'Your role could not save employment details.');
+      }
       toast({
         title: 'Candidate profile created',
-        description: result.employment_saved === false
-          ? `${values.full_name}. ${result.employment_message || 'Employment details were not saved because your role does not have access.'}`
-          : values.full_name,
-        tone: 'success',
+        description: saveWarnings.length ? saveWarnings.join(' ') : values.full_name,
+        tone: saveWarnings.length ? 'info' : 'success',
       });
       reset();
       setSkills([]);

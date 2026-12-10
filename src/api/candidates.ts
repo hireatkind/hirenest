@@ -149,8 +149,8 @@ export async function createCandidateRpc(params: {
   return data as CreateCandidateResult;
 }
 
-// Bulk imports commit the candidate before calculating matches so a slow
-// matching table cannot roll back the candidate and employment details.
+// Candidate uploads commit before matching so slow match calculations cannot
+// roll back the candidate and employment details.
 export async function createBulkCandidateRpc(params: Parameters<typeof createCandidateRpc>[0]): Promise<CreateCandidateResult> {
   const { p_employment, ...candidate } = params;
   const { data, error } = await supabase.rpc('create_candidate_for_bulk', {
