@@ -65,3 +65,43 @@ test('client review scopes the database page to shared submissions for the selec
     globalThis.fetch = originalFetch;
   }
 });
+
+test('client review includes shared rejections, excludes internal rejections, and omits sourcing joins', async () => {
+  const originalFetch = globalThis.fetch;
+  const requirement = { id: 'fabric', client_org_id: 'mapout', currency: 'INR|map=1:mapout', status: 'open' };
+  const rejected = { id: 'rejected', stage: 'rejected', is_valid: true, shared_with_client_at: '2026-12-10T15:53:13Z', requirements: requirement };
+  let listQuery;
+  globalThis.fetch = async input => {
+    listQuery = new URL(String(input), 'https://test.invalid').searchParams;
+    return Response.json([rejected, { ...rejected, id: 'internal', shared_with_client_at: null }]);
+  };
+  try {
+    const { fetchSubmissions, fetchClientSubmissionStageCounts } = await import('../src/api/submissions.ts');
+    const { data } = await fetchSubmissions({ clientOrgId: 'mapout', stage: 'rejected' });
+    assert.deepEqual(data.map(row => row.id), ['rejected']);
+    assert.doesNotMatch(listQuery.get('select'), /vendor_org|source_vendor|owner_vendor/);
+    assert.deepEqual(await fetchClientSubmissionStageCounts('mapout'), { total: 1, counts: { rejected: 1 } });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('client interview reads use the selected organisation before pagination, including in admin preview', async () => {
+  const originalFetch = globalThis.fetch;
+  let query;
+  globalThis.fetch = async input => {
+    query = new URL(String(input), 'https://test.invalid').searchParams;
+    return Response.json([
+      { id: 'unrelated', submissions: { shared_with_client_at: '2026-12-10T15:53:13Z',
+        requirements: { id: 'other', client_org_id: 'elsewhere', currency: 'INR|map=1:elsewhere' } } },
+    ]);
+  };
+  try {
+    const { fetchInterviews } = await import('../src/api/interviews.ts');
+    assert.deepEqual(await fetchInterviews({ clientOrgId: 'mapout' }), { data: [], count: 0 });
+    assert.equal(query.get('submissions.requirements.client_org_id'), 'eq.mapout');
+    assert.equal(query.get('submissions.shared_with_client_at'), 'not.is.null');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -135,8 +135,9 @@ export function OnboardingFields({
                     ...NOTICE_OPTIONS,
                   ]}
                 />
-                {value.notice_period === "serving" &&
-                  input("last_working_day", "Last working day", "date")}
+                {input("last_working_day",
+                  value.notice_period === "serving" ? "Last working day" : "Last working day (optional)",
+                  "date")}
               </>
             ) : (
               <>

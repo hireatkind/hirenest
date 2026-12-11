@@ -79,7 +79,6 @@ export function cleanOnboarding(d: OnboardingDetails, kind: RegistrationKind) {
     if (d.employment_type === "FTE") {
       for (const key of ["current_rate", "expected_rate", "rate_period"])
         out[key] = null;
-      if (d.notice_period !== "serving") out.last_working_day = null;
     } else
       for (const key of [
         "current_ctc",

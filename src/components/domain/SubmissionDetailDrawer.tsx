@@ -137,6 +137,7 @@ export const SubmissionDetailDrawer: React.FC<{
 
   const isHq = role === 'admin' || role === 'recruiter';
   const isClient = role === 'client_manager' || role === 'client_member';
+  const clientOrgId = isClient ? profile?.org_id ?? null : undefined;
   const isVendor = role === 'vendor_admin' || role === 'vendor_recruiter';
   const isCandidate = role === 'candidate';
   const canRequestClarification = isHq || isVendor;
@@ -184,21 +185,21 @@ export const SubmissionDetailDrawer: React.FC<{
   const [followUpResponseNotes, setFollowUpResponseNotes] = useState('');
   const [activeClarificationId, setActiveClarificationId] = useState('');
   const { data: submission, isLoading } = useQuery({
-    queryKey: ['submission_detail', submissionId],
-    queryFn: () => fetchSubmissionById(submissionId!),
+    queryKey: ['submission_detail', submissionId, clientOrgId],
+    queryFn: () => fetchSubmissionById(submissionId!, clientOrgId),
     enabled: Boolean(submissionId),
   });
 
   const { data: history = [] } = useQuery({
     queryKey: ['submission_history', submissionId],
     queryFn: () => fetchSubmissionStageHistory(submissionId!),
-    enabled: Boolean(submissionId),
+    enabled: Boolean(submissionId) && (!isClient || Boolean(submission)),
   });
 
   const { data: clarificationCycles = [] } = useQuery({
     queryKey: ['submission_clarification_cycles', submissionId],
     queryFn: () => fetchSubmissionClarifications(submissionId!),
-    enabled: Boolean(submissionId),
+    enabled: Boolean(submissionId) && !isClient,
   });
 
   useEffect(() => {
@@ -210,13 +211,13 @@ export const SubmissionDetailDrawer: React.FC<{
   const { data: sharedScorecards = [] } = useQuery({
     queryKey: ['ai_scorecards', submissionId, 'client'],
     queryFn: () => aiInterviewApi.scorecards(submissionId!),
-    enabled: Boolean(submissionId) && (isClient || isVendor),
+    enabled: Boolean(submission) && (isClient || isVendor),
     retry: false,
   });
 
   const { data: interviewsData } = useQuery({
-    queryKey: ['submission_interviews', submissionId],
-    queryFn: () => fetchInterviews({ submissionId: submissionId! }),
+    queryKey: ['submission_interviews', submissionId, clientOrgId],
+    queryFn: () => fetchInterviews({ submissionId: submissionId!, clientOrgId }),
     enabled: Boolean(submissionId),
   });
 
@@ -299,6 +300,8 @@ export const SubmissionDetailDrawer: React.FC<{
     queryClient.invalidateQueries({ queryKey: ['submission_interviews', submissionId] });
     queryClient.invalidateQueries({ queryKey: ['submission_quality_feedback', submissionId] });
     queryClient.invalidateQueries({ queryKey: ['submissions'] });
+    queryClient.invalidateQueries({ queryKey: ['client_submissions'] });
+    queryClient.invalidateQueries({ queryKey: ['client-dashboard-subs'] });
     queryClient.invalidateQueries({ queryKey: ['admin_submissions'] });
     queryClient.invalidateQueries({ queryKey: ['vendor_submissions_list'] });
     queryClient.invalidateQueries({ queryKey: ['submission_validations_map'] });
@@ -1214,7 +1217,9 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       }
       widthClass="max-w-[780px]"
     >
-      {isLoading || !submission || !valRecord ? (
+      {!isLoading && !submission ? (
+        <p className="text-sm text-[var(--text-secondary)]">Submission unavailable.</p>
+      ) : isLoading || !submission || !valRecord ? (
         <div className="space-y-4">
           <Skeleton className="h-20 w-full" />
           <Skeleton className="h-32 w-full" />
@@ -1272,7 +1277,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                 <Badge tone={VALIDATION_STAGE_TONES[valRecord.validationStage]}>
                   Gate: {VALIDATION_STAGE_LABELS[valRecord.validationStage]}
                 </Badge>
-                {!isCandidate && (
+                {isClient ? <Badge tone="neutral">HireNest</Badge> : !isCandidate && (
                   <SourceBadge
                     source={submission.source}
                     vendorName={submission.organizations?.name}
@@ -1345,28 +1350,28 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
 
               <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
                 <div className="text-[12px] font-medium uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
-                  Source &amp; Ownership
+                  {isClient ? 'Source' : 'Source & Ownership'}
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <VendorAssociationBadge
+                  {isClient ? <Badge tone="neutral">HireNest</Badge> : <VendorAssociationBadge
                     vendorName={
                       submission.organizations?.name ||
                       submission.candidates?.owner_vendor?.name
                     }
                     originalSource={submission.candidates?.original_source}
-                  />
+                  />}
                   {submission.is_valid ? (
                     <Badge tone="emerald">Compliant</Badge>
                   ) : (
                     <Badge tone="red">Hold</Badge>
                   )}
                 </div>
-                <div className="text-[12px] text-[var(--text-secondary)] truncate">
+                {!isClient && <div className="text-[12px] text-[var(--text-secondary)] truncate">
                   Original:{' '}
                   {submission.candidates?.original_source === 'internal'
                     ? 'Admin'
                     : submission.candidates?.original_source || 'Admin'}
-                </div>
+                </div>}
               </div>
             </div>
           </div>
@@ -1379,7 +1384,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                 label: '1. Match & Evidence',
                 count: valRecord.matchSummary.skills.length,
               },
-              ...(!isCandidate
+              ...(!isCandidate && !isClient
                 ? [
                     {
                       id: 'validation_interview',
@@ -1403,14 +1408,14 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                     },
                   ]
                 : []),
-              {
+              ...(!isClient ? [{
                 id: 'followup',
                 label:
                   valRecord.followUp.routeType === 'vendor'
                     ? '3. Vendor Follow-up'
                     : '3. Candidate Follow-up',
-              },
-              ...(!isCandidate && !isVendor
+              }] : []),
+              ...(!isCandidate && !isVendor && !isClient
                 ? [
                     {
                       id: 'decision_gate',
@@ -1607,7 +1612,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
           )}
 
           {/* TAB 2: RECRUITER VALIDATION INTERVIEW (10-15 MIN SCREENING) */}
-          {activeTab === 'validation_interview' && !isCandidate && (
+          {activeTab === 'validation_interview' && !isCandidate && !isClient && (
             <div className="space-y-5">
               {/* Schedule Short Validation Interview Box */}
               <div className="rounded-[8px] border border-[var(--border)] p-4 space-y-3.5">
@@ -2135,7 +2140,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
             />
           )}
 
-          {activeTab === 'followup' && (
+          {activeTab === 'followup' && !isClient && (
             <div className="space-y-5">
               {/* Source & Ownership Routing Header */}
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-4 space-y-2.5">
@@ -2704,7 +2709,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
           {activeTab === 'pipeline_history' && (
             <div className="space-y-6">
               {/* Attribution & Contract Contact Policy Details */}
-              {!isCandidate && (
+              {!isCandidate && !isClient && (
                 <div className="space-y-1.5 text-[13px] leading-[20px] pb-4 border-b border-[var(--border)]">
                   <div className="flex justify-between items-center">
                     <span className="text-[var(--text-secondary)]">Submission source</span>
@@ -3026,7 +3031,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
               )}
 
               {/* Validation Gate Audit Trail */}
-              <div className="space-y-2.5 pb-4 border-b border-[var(--border)]">
+              {!isClient && <div className="space-y-2.5 pb-4 border-b border-[var(--border)]">
                 <h3 className="text-[12px] leading-[16px] font-medium text-[var(--text-secondary)]">
                   Recruiter Validation Gate Audit Trail ({valRecord.decisionHistory.length})
                 </h3>
@@ -3059,7 +3064,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                     </div>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               {/* Classic Stage Timeline */}
               <div className="space-y-3">
@@ -3092,12 +3097,12 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                                 : STAGE_LABELS[item.to_stage]}
                             </span>
                           </div>
-                          {!isCandidate && (
+                          {!isCandidate && !isClient && (
                             <div className="text-[12px] leading-[16px] text-[var(--text-tertiary)]">
                               {item.profiles?.full_name || item.actor_role} · {item.actor_role}
                             </div>
                           )}
-                          {item.reason && (
+                          {!isClient && item.reason && (
                             <p className="text-[12px] leading-[16px] text-[var(--text-secondary)]">
                               {item.reason}
                             </p>

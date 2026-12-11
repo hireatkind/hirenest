@@ -2,7 +2,7 @@ import { VendorCommercialSummary } from '../../components/domain/VendorCommercia
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
 import React, { useMemo, useState } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
-import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
+import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS, STAGE_LABELS } from '../../lib/format';
 import { RequirementRibbon } from '../../components/domain/RequirementRibbon';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -34,11 +34,9 @@ import {
 } from '../../components/ui/DashboardKit';
 import {
   RequirementStatusBadge,
-  SourceBadge,
   StageBadge,
 } from '../../components/domain/DomainBadges';
 import { MatchEvidencePanel } from '../../components/domain/MatchEvidence';
-import { VendorPerformancePanel } from '../../components/domain/VendorScoreCard';
 import { RequirementFormModal } from '../../components/domain/RequirementFormModal';
 import { SubmissionDetailDrawer } from '../../components/domain/SubmissionDetailDrawer';
 import { AiScoreCell, useAiInterviewSummaries } from '../../components/domain/AiScore';
@@ -55,15 +53,13 @@ import {
   softDeleteRequirement,
   consolidateDuplicateRequirements,
 } from '../../api/requirements';
-import { fetchSubmissions } from '../../api/submissions';
+import { fetchClientSubmissionStageCounts, fetchSubmissions } from '../../api/submissions';
 import {
   fetchInterviews,
   fetchMyPendingFeedback,
   updateInterviewStatusRpc,
-  getVendorPerformanceRpc,
 } from '../../api/interviews';
 import { fetchMatchesForRequirement } from '../../api/candidates';
-import { fetchPlatformSettings } from '../../api/admin';
 import { useAuth } from '../../auth/AuthProvider';
 import {
   detectDuplicateRequirementGroups,
@@ -92,7 +88,7 @@ import type {
 
 // 1. Client Dashboard
 export const ClientDashboardPage: React.FC = () => {
-  const { profile } = useAuth();
+  const { profile, isImpersonating } = useAuth();
   const navigate = useNavigate();
 
   const { data: openReqs } = useQuery({
@@ -138,15 +134,16 @@ export const ClientDashboardPage: React.FC = () => {
 
   const { data: upcomingInterviews } = useQuery({
     queryKey: ['client_scheduled_interviews', profile?.org_id],
-    queryFn: () => fetchInterviews({ status: 'scheduled', page: 1 }),
+    queryFn: () => fetchInterviews({ status: 'scheduled', page: 1, clientOrgId: profile?.org_id ?? null }),
     enabled: Boolean(profile?.org_id),
   });
 
-  const { data: pendingFeedback = [] } = useQuery({
+  const { data: pendingFeedbackRows = [] } = useQuery({
     queryKey: ['my_pending_feedback', profile?.id],
     queryFn: fetchMyPendingFeedback,
-    enabled: Boolean(profile?.id),
+    enabled: Boolean(profile?.id) && !isImpersonating,
   });
+  const pendingFeedback = isImpersonating ? [] : pendingFeedbackRows;
 
   const offerMetrics = useMemo(
     () =>
@@ -1134,6 +1131,12 @@ export const ClientCandidatesReviewPage: React.FC = () => {
     enabled: Boolean(evidenceReqId),
   });
 
+  const { data: stageCounts } = useQuery({
+    queryKey: ['client_submissions', profile?.org_id, 'stage-counts', requirementId],
+    queryFn: () => fetchClientSubmissionStageCounts(profile!.org_id!, requirementId),
+    enabled: Boolean(profile?.org_id),
+  });
+
   const activeEvidenceMatch = matchEvidenceData?.data.find(
     (m) => m.candidate_id === evidenceCandId
   );
@@ -1158,23 +1161,18 @@ export const ClientCandidatesReviewPage: React.FC = () => {
         }
       />
 
-      <div className="mb-4 max-w-xs">
-        <Select
-          value={stageFilter}
-          onChange={(e) => {
-            setStageFilter(e.target.value as SubmissionStage | '');
-            setPage(1);
-          }}
-          options={[
-            { value: '', label: 'All shared stages' },
-            { value: 'client_review', label: 'Client review' },
-            { value: 'interviewing', label: 'Interviewing' },
-            { value: 'offered', label: 'Offered' },
-            { value: 'offer_accepted', label: 'Offer accepted' },
-            { value: 'onboarded', label: 'Onboarded' },
-            { value: 'rejected', label: 'Rejected' },
-          ]}
-        />
+      <div className="mb-4 flex flex-wrap gap-2" aria-label="Candidate stages">
+        {(['', 'client_review', 'interviewing', 'offered', 'offer_accepted', 'offer_declined', 'onboarded', 'rejected'] as const).map(stage => (
+          <Button
+            key={stage}
+            size="sm"
+            variant={stageFilter === stage ? 'primary' : 'outline'}
+            aria-pressed={stageFilter === stage}
+            onClick={() => { setStageFilter(stage); setPage(1); }}
+          >
+            {stage ? STAGE_LABELS[stage] : 'Total shared profiles'}{stageCounts ? ` (${stage ? stageCounts.counts[stage] ?? 0 : stageCounts.total})` : ''}
+          </Button>
+        ))}
       </div>
 
       {isLoading ? (
@@ -1183,7 +1181,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
         <ErrorState message={mapSupabaseError(error)} onRetry={() => refetch()} />
       ) : !data?.data.length ? (
         <EmptyState
-          title="No candidates shared for review yet"
+          title={stageFilter ? `No candidates in ${STAGE_LABELS[stageFilter].toLowerCase()}` : "No candidates shared for review yet"}
           description="HireNest HQ shares shortlisted candidates here once recruiter screening is complete."
         />
       ) : (
@@ -1198,10 +1196,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
                         {sub.candidates?.full_name || 'Candidate'}
                       </span>
                       <StageBadge stage={sub.stage} />
-                      <SourceBadge
-                        source={sub.source}
-                        vendorName={sub.organizations?.name}
-                      />
+                      <Badge tone="neutral">HireNest</Badge>
                       <AiScoreCell
                         submissionId={sub.id}
                         summary={aiSummaries?.[sub.id]}
@@ -1355,6 +1350,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
 
 // 5. Client Interviews & Feedback Page
 export const ClientInterviewsPage: React.FC = () => {
+  const { profile, isImpersonating } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
@@ -1368,14 +1364,16 @@ export const ClientInterviewsPage: React.FC = () => {
     candidateName?: string;
   } | null>(null);
 
-  const { data: pendingFeedback = [] } = useQuery({
-    queryKey: ['my_pending_feedback'],
+  const { data: pendingFeedbackRows = [] } = useQuery({
+    queryKey: ['my_pending_feedback', profile?.id],
     queryFn: fetchMyPendingFeedback,
+    enabled: Boolean(profile?.id) && !isImpersonating,
   });
+  const pendingFeedback = isImpersonating ? [] : pendingFeedbackRows;
 
   React.useEffect(() => {
     if (!queryInterviewId) return;
-    const interview = pendingFeedback.find((item) => item.interview_id === queryInterviewId);
+    const interview = !isImpersonating && pendingFeedback.find((item) => item.interview_id === queryInterviewId);
     if (interview) {
       setFeedbackModalTarget({
         interviewId: interview.interview_id,
@@ -1384,11 +1382,12 @@ export const ClientInterviewsPage: React.FC = () => {
         candidateName: interview.candidate_name,
       });
     }
-  }, [queryInterviewId, pendingFeedback]);
+  }, [queryInterviewId, pendingFeedback, isImpersonating]);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['client_interviews', page, status],
-    queryFn: () => fetchInterviews({ page, status }),
+    queryKey: ['client_interviews', profile?.org_id, page, status],
+    queryFn: () => fetchInterviews({ page, status, clientOrgId: profile?.org_id ?? null }),
+    enabled: Boolean(profile?.org_id),
   });
 
   const handleStatusChange = async (
@@ -1594,88 +1593,6 @@ export const ClientInterviewsPage: React.FC = () => {
             queryClient.invalidateQueries({ queryKey: ['my_pending_feedback'] });
           }}
         />
-      )}
-    </div>
-  );
-};
-
-// 6. Client Vendor Summary Page
-export const ClientVendorSummaryPage: React.FC = () => {
-  const { data: settings, isLoading: loadingSettings } = useQuery({
-    queryKey: ['platform_settings'],
-    queryFn: fetchPlatformSettings,
-  });
-
-  const { data: submissionsData, isLoading: loadingSubs } = useQuery({
-    queryKey: ['client_vendor_subs_summary'],
-    queryFn: () => fetchSubmissions({ page: 1, pageSize: 100 }),
-    enabled: Boolean(settings?.share_vendor_summary_with_clients),
-  });
-
-  const uniqueVendors = React.useMemo(() => {
-    const map = new Map<string, string>();
-    (submissionsData?.data || []).forEach((s) => {
-      if (s.vendor_org_id && s.organizations?.name) {
-        map.set(s.vendor_org_id, s.organizations.name);
-      }
-    });
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [submissionsData]);
-
-  const [selectedVendorId, setSelectedVendorId] = useState<string>('');
-
-  const { data: vendorPerf } = useQuery({
-    queryKey: ['client_vendor_perf', selectedVendorId],
-    queryFn: () => getVendorPerformanceRpc(selectedVendorId),
-    enabled: Boolean(
-      selectedVendorId && settings?.share_vendor_summary_with_clients
-    ),
-  });
-
-  if (loadingSettings || loadingSubs) {
-    return <TableSkeleton rows={4} cols={3} />;
-  }
-
-  if (!settings?.share_vendor_summary_with_clients) {
-    return (
-      <EmptyState
-        title="Vendor summary not enabled"
-        description="HireNest HQ has not enabled vendor performance summary sharing for client workspaces."
-      />
-    );
-  }
-
-  return (
-    <div>
-      <PageHeader
-        title="Partner vendor summary"
-        description="Composite standing of vendor agencies contributing candidates to your requirements."
-      />
-
-      {uniqueVendors.length === 0 ? (
-        <EmptyState
-          title="No vendor submissions shared yet"
-          description="Vendor summaries appear once vendor submissions are shared with your organization."
-        />
-      ) : (
-        <div className="space-y-6">
-          <div className="flex flex-wrap gap-2">
-            {uniqueVendors.map((v) => (
-              <Button
-                key={v.id}
-                size="sm"
-                variant={selectedVendorId === v.id ? 'primary' : 'outline'}
-                onClick={() => setSelectedVendorId(v.id)}
-              >
-                {v.name}
-              </Button>
-            ))}
-          </div>
-
-          {selectedVendorId && vendorPerf && (
-            <VendorPerformancePanel performance={vendorPerf} clientSummaryOnly />
-          )}
-        </div>
       )}
     </div>
   );

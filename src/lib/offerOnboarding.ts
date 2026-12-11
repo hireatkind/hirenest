@@ -237,6 +237,8 @@ const CLIENT_VISIBLE_DB_STAGES: SubmissionStage[] = [
   'onboarded',
 ];
 
+export const CLIENT_REVIEW_STAGES: readonly SubmissionStage[] = [...CLIENT_VISIBLE_DB_STAGES, 'rejected'];
+
 /**
  * Enforces that no submission is visible to a client user unless:
  * 1. The requirement is active/not soft-deleted and mapped to the client's organization.
@@ -249,13 +251,15 @@ export function isSubmissionApprovedForClientVisibility(
   validationRecord?: SubmissionValidationRecord | null
 ): boolean {
   if (!submission || submission.is_valid === false) return false;
+  if (clientOrgId) {
+    return Boolean(submission.shared_with_client_at &&
+      CLIENT_REVIEW_STAGES.includes(submission.stage) &&
+      isRequirementVisibleToClientOrg(submission.requirements, clientOrgId));
+  }
 
   // Check requirement tenant ownership if requirement object is embedded
   if (submission.requirements) {
     if (isRequirementSoftDeleted(submission.requirements)) return false;
-    if (clientOrgId && !isRequirementVisibleToClientOrg(submission.requirements, clientOrgId)) {
-      return false;
-    }
   }
 
   const val = validationRecord ?? getSubmissionValidationLocal(submission.id);

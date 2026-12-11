@@ -69,7 +69,6 @@ import {
   ClientRequirementDetailPage,
   ClientCandidatesReviewPage,
   ClientInterviewsPage,
-  ClientVendorSummaryPage,
 } from './pages/client/ClientWorkspacePages';
 
 import {
@@ -315,7 +314,7 @@ function AppRoutes() {
         <Route path="offers" element={<OffersManagementPage />} />
         <Route path="onboarded" element={<OnboardedCandidatesPage />} />
         <Route path="deal-rooms" element={<DealRoomsListPage />} />
-        <Route path="vendors" element={<ClientVendorSummaryPage />} />
+        <Route path="vendors" element={<Navigate to="/client/candidates" replace />} />
         <Route path="subscription" element={<SubscriptionPage />} />
         <Route path="privacy" element={<PrivacyGovernancePage />} />
         <Route path="compliance" element={<CompliancePage />} />

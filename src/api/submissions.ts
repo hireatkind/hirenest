@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import { isSubmissionApprovedForClientVisibility } from '../lib/offerOnboarding';
+import { CLIENT_REVIEW_STAGES, isSubmissionApprovedForClientVisibility } from '../lib/offerOnboarding';
 import type {
   AppRole,
   ApplyToRequirementResult,
@@ -14,6 +14,11 @@ import type {
 } from '../types/db';
 
 const DEFAULT_PAGE_SIZE = 25;
+
+const INTERNAL_SUBMISSION_FIELDS =
+  '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)';
+const CLIENT_SUBMISSION_FIELDS =
+  'id, requirement_id, candidate_id, stage, stage_changed_at, shared_with_client_at, is_valid, created_at, updated_at, validation_state, rejected_at, rejection_reason, candidates:candidate_id(id, full_name, current_title, location, total_experience_years, skills, summary, candidate_employment(*)), requirements:requirement_id!inner(id, title, description, skills, min_experience, max_experience, client_org_id, currency, vendor_visible_budget, status, location, work_mode, employment_type, organizations:client_org_id(id, name))';
 
 export async function fetchSubmissions(params: {
   page?: number;
@@ -34,15 +39,14 @@ export async function fetchSubmissions(params: {
 
   if (params.enforceClientGate && !params.clientOrgId) return { data: [], count: 0 };
 
-  const queryFields = params.clientOrgId
-    ? '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id!inner(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)'
-    : '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)';
+  const queryFields = params.clientOrgId ? CLIENT_SUBMISSION_FIELDS : INTERNAL_SUBMISSION_FIELDS;
   let query = supabase.from('submissions').select(queryFields, { count: 'exact' })
     .order('created_at', { ascending: false }).range(from, to);
 
   if (params.clientOrgId) {
     query = query.eq('requirements.client_org_id', params.clientOrgId)
-      .not('shared_with_client_at', 'is', null);
+      .not('shared_with_client_at', 'is', null)
+      .eq('is_valid', true).in('stage', CLIENT_REVIEW_STAGES);
   }
   if (params.requirementId) query = query.eq('requirement_id', params.requirementId);
   if (params.candidateId) query = query.eq('candidate_id', params.candidateId);
@@ -65,16 +69,39 @@ export async function fetchSubmissions(params: {
   return { data: rawList, count: count || 0 };
 }
 
-export async function fetchSubmissionById(id: string): Promise<Submission | null> {
-  const { data, error } = await supabase
-    .from('submissions')
-    .select(
-      '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)'
-    )
-    .eq('id', id)
-    .maybeSingle();
+export async function fetchSubmissionById(id: string, clientOrgId?: string | null): Promise<Submission | null> {
+  if (clientOrgId === null) return null;
+  let query = supabase.from('submissions')
+    .select(clientOrgId ? CLIENT_SUBMISSION_FIELDS : INTERNAL_SUBMISSION_FIELDS).eq('id', id);
+  if (clientOrgId) {
+    query = query.eq('requirements.client_org_id', clientOrgId).not('shared_with_client_at', 'is', null);
+  }
+  const { data, error } = await query.maybeSingle().overrideTypes<Submission, { merge: false }>();
   if (error) throw error;
-  return data as Submission | null;
+  return data && (!clientOrgId || isSubmissionApprovedForClientVisibility(data, clientOrgId)) ? data : null;
+}
+
+export async function fetchClientSubmissionStageCounts(clientOrgId: string, requirementId?: string) {
+  const counts: Partial<Record<SubmissionStage, number>> = {};
+  let total = 0;
+  const pageSize = 500;
+  for (let from = 0; ; from += pageSize) {
+    let query = supabase.from('submissions')
+      .select('id, stage, is_valid, shared_with_client_at, requirements:requirement_id!inner(id, currency, client_org_id, vendor_visible_budget)')
+      .eq('requirements.client_org_id', clientOrgId).not('shared_with_client_at', 'is', null)
+      .eq('is_valid', true).in('stage', CLIENT_REVIEW_STAGES);
+    if (requirementId) query = query.eq('requirement_id', requirementId);
+    const { data, error } = await query.order('id').range(from, from + pageSize - 1)
+      .overrideTypes<Submission[], { merge: false }>();
+    if (error) throw error;
+    for (const submission of data) {
+      if (isSubmissionApprovedForClientVisibility(submission, clientOrgId)) {
+        counts[submission.stage] = (counts[submission.stage] ?? 0) + 1;
+        total++;
+      }
+    }
+    if (data.length < pageSize) return { total, counts };
+  }
 }
 
 export async function fetchSubmissionStageHistory(

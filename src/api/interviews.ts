@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { isRequirementVisibleToClientOrg } from '../lib/enterpriseLifecycle';
 import type {
   AdminVendorPerformanceRow,
   CandidateQualityFeedback,
@@ -21,27 +22,34 @@ export async function fetchInterviews(params: {
   pageSize?: number;
   submissionId?: string;
   status?: InterviewStatus | '';
+  clientOrgId?: string | null;
 }): Promise<{ data: Interview[]; count: number }> {
   const page = params.page || 1;
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  let query = supabase
-    .from('interviews')
-    .select(
-      '*, submissions:submission_id(*, candidates:candidate_id(id, full_name, current_title, skills, total_experience_years), requirements:requirement_id(id, title, description, skills)), interview_feedback(*)',
-      { count: 'exact' }
-    )
-    .order('scheduled_at', { ascending: false })
-    .range(from, to);
+  if (params.clientOrgId === null) return { data: [], count: 0 };
+  const fields = params.clientOrgId
+    ? '*, submissions:submission_id!inner(id, shared_with_client_at, candidates:candidate_id(id, full_name, current_title, skills, total_experience_years), requirements:requirement_id!inner(id, title, description, skills, client_org_id, currency, vendor_visible_budget)), interview_feedback(*)'
+    : '*, submissions:submission_id(*, candidates:candidate_id(id, full_name, current_title, skills, total_experience_years), requirements:requirement_id(id, title, description, skills)), interview_feedback(*)';
+  let query = supabase.from('interviews').select(fields, { count: 'exact' })
+    .order('scheduled_at', { ascending: false }).range(from, to);
 
+  if (params.clientOrgId) {
+    query = query.eq('submissions.requirements.client_org_id', params.clientOrgId)
+      .not('submissions.shared_with_client_at', 'is', null);
+  }
   if (params.submissionId) query = query.eq('submission_id', params.submissionId);
   if (params.status) query = query.eq('status', params.status);
 
-  const { data, error, count } = await query;
+  const { data, error, count } = await query.overrideTypes<Interview[], { merge: false }>();
   if (error) throw error;
-  return { data: (data || []) as Interview[], count: count || 0 };
+  const rows = params.clientOrgId
+    ? (data || []).filter(row => row.submissions?.shared_with_client_at &&
+        isRequirementVisibleToClientOrg(row.submissions?.requirements, params.clientOrgId))
+    : data || [];
+  return { data: rows, count: rows.length ? count ?? rows.length : 0 };
 }
 
 export async function scheduleInterviewRpc(params: {

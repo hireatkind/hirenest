@@ -44,7 +44,6 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from '../api/notifications';
-import { fetchPlatformSettings } from '../api/admin';
 import { fetchMyPendingFeedback } from '../api/interviews';
 import { fetchSubscriptionDashboard } from '../api/subscriptions';
 import { fetchRequirements, syncAllOpenRequirementsWithVendors } from '../api/requirements';
@@ -248,18 +247,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     enabled: Boolean(profile?.id),
   });
 
-  // Platform settings
-  const { data: platformSettings } = useQuery({
-    queryKey: ['platform_settings'],
-    queryFn: fetchPlatformSettings,
-    enabled: Boolean(profile?.id),
-  });
-
   // Pending interview feedback count for Client and HQ
   const { data: pendingFeedbackList } = useQuery({
     queryKey: ['my_pending_feedback', profile?.id],
     queryFn: fetchMyPendingFeedback,
-    enabled: Boolean(profile?.id && (isHq || isClient)),
+    enabled: Boolean(profile?.id && (isHq || isClient)) && !isImpersonating,
   });
 
   // Authoritative Server Subscription & Trial Lifecycle Status (non-candidates)
@@ -284,7 +276,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     },
   });
 
-  const pendingFeedbackCount = pendingFeedbackList?.length || 0;
+  const pendingFeedbackCount = isImpersonating ? 0 : pendingFeedbackList?.length || 0;
 
   const getNavGroups = (): NavGroup[] => {
     const basePrefix = role === 'admin' ? '/admin' : '/recruiter';
@@ -369,13 +361,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { label: 'Onboarded', to: '/client/onboarded', icon: UserCheck },
         { label: 'Deal Rooms', to: '/client/deal-rooms', icon: MessageSquare },
       ];
-      if (platformSettings?.share_vendor_summary_with_clients) {
-        items.push({
-          label: 'Vendor summary',
-          to: '/client/vendors',
-          icon: BarChart3,
-        });
-      }
       items.push({
         label: 'Subscription & billing',
         to: '/client/subscription',

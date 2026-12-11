@@ -45,3 +45,11 @@ test('submission summary displays linked salary, notice, LWD and joining details
  for(const text of ['FTE','Agency','500,000','700,000','Serving Notice Period','2026-12-01','2026-12-02','After notice'])assert.ok(html.includes(text));
  assert.ok(summary(null).includes('Employment details unavailable'));
 });
+
+test('FTE last working day can be saved for immediate joiners and is clearly labelled', () => {
+ const details = {...emptyOnboarding,notice_period:'immediate',last_working_day:'2026-12-05',current_company:'Mirkal'};
+ assert.equal(candidateEmploymentPayload(details).last_working_day,'2026-12-05');
+ assert.match(fields(details),/Last working day \(optional\)/);
+ assert.match(summary(details),/Current \/ last company: Mirkal/);
+ assert.match(summary(details),/Last working day: 2026-12-05/);
+});
