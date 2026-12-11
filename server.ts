@@ -2759,19 +2759,11 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     }
   }
 
-  app.get('/api/client/submissions/:id/resume', requireSharedClientSubmission, async (_req, res) => {
+  app.get('/api/client/submissions/:id/resume', requireSharedClientSubmission, async (req, res) => {
     const { submission, auth, clientOrgId } = res.locals.sharedClientSubmission as {
       submission: Submission; auth: PrivacyActor; clientOrgId: string;
     };
     const candidate = submission.candidates!;
-    const resumePath = candidate.resume_path;
-    const extension = resumePath?.match(/\.(pdf|docx?)$/i)?.[1]?.toLowerCase();
-    if (!resumePath || !extension || !resumePath.startsWith(`${candidate.id}/`) ||
-        resumePath.split('/').some(part => !part || part === '.' || part === '..')) {
-      res.status(404).json({ error: 'No approved resume is attached yet.' });
-      return;
-    }
-
     const admin = getSupabaseAdmin();
     if (!admin) {
       res.status(503).json({ error: 'Resume downloads are temporarily unavailable.' });
@@ -2786,9 +2778,41 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
         res.status(403).json({ error: 'This resume is no longer available to download.' });
         return;
       }
+      const { data: documents, error: evidenceError } = await admin.from('candidate_evidence_documents')
+        .select('storage_path, submission_id, clarification_id, candidate_authorized, review_status, created_at')
+        .eq('candidate_id', candidate.id).eq('document_kind', 'resume')
+        .order('version_number', { ascending: false });
+      if (evidenceError) throw evidenceError;
+
+      const safePath = (storagePath: string) => storagePath.startsWith(`${candidate.id}/`) &&
+        /\.(pdf|docx?)$/i.test(storagePath) &&
+        storagePath.split('/').every(part => part && part !== '.' && part !== '..');
+      const sharedAt = Date.parse(submission.shared_with_client_at!);
+      // Sharing covers the resume that was available at review. Later uploads,
+      // rejected evidence and files routed to a different submission stay private.
+      const eligible = documents.filter(document =>
+        document.candidate_authorized && ['accepted', 'pending'].includes(document.review_status) &&
+        Date.parse(document.created_at) <= sharedAt && safePath(document.storage_path) &&
+        (document.submission_id === submission.id || (!document.submission_id && !document.clarification_id)),
+      );
+      const canonicalPath = candidate.resume_path;
+      const legacyPath = canonicalPath && safePath(canonicalPath) &&
+        !documents.some(document => document.storage_path === canonicalPath) ? canonicalPath : null;
+      const resumePath = eligible.find(document => document.submission_id === submission.id)?.storage_path ??
+        eligible.find(document => document.storage_path === canonicalPath)?.storage_path ??
+        legacyPath ?? eligible.find(document => document.review_status === 'accepted')?.storage_path ??
+        eligible[0]?.storage_path;
+      if (!resumePath) {
+        res.status(404).json({ error: 'No resume file was available when this profile was shared. Contact HireNest for a copy.' });
+        return;
+      }
+
+      const extension = resumePath.split('.').pop()!.toLowerCase();
       const safeName = candidate.full_name.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 80);
+      const fileName = `${safeName || 'Candidate'}-Resume.${extension}`;
+      const preview = req.query.preview === 'true';
       const { data, error } = await admin.storage.from('resumes').createSignedUrl(
-        resumePath, 60, { download: `${safeName || 'Candidate'}-Resume.${extension}` },
+        resumePath, 60, preview ? undefined : { download: fileName },
       );
       if (error || !data?.signedUrl) {
         res.status(404).json({ error: 'The approved resume file is unavailable.' });
@@ -2799,7 +2823,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
         action: 'resume_accessed', resourceType: 'candidate_resume',
         resourceRef: submission.id, purpose: 'Issued a temporary resume link for a shared candidate submission', outcome: 'allowed',
       });
-      res.json({ url: data.signedUrl });
+      res.json({ url: data.signedUrl, fileName });
     } catch {
       res.status(500).json({ error: 'Could not prepare the resume download.' });
     }

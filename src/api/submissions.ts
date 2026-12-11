@@ -107,19 +107,21 @@ export async function fetchClientSubmissionStageCounts(clientOrgId: string, requ
   }
 }
 
-export async function fetchClientResumeDownload(submissionId: string, clientOrgId: string): Promise<string> {
+export async function fetchClientResumeLink(
+  submissionId: string, clientOrgId: string, preview: boolean,
+): Promise<{ url: string; fileName: string }> {
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
-  if (!data.session) throw new Error('Sign in to download the shared resume.');
-  const params = new URLSearchParams({ clientOrgId });
+  if (!data.session) throw new Error('Sign in to access the shared resume.');
+  const params = new URLSearchParams({ clientOrgId, preview: String(preview) });
   const response = await fetch(`/api/client/submissions/${encodeURIComponent(submissionId)}/resume?${params}`, {
     headers: { Authorization: `Bearer ${data.session.access_token}` },
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || typeof result?.url !== 'string') {
-    throw new Error(result?.error || 'Could not download the resume.');
+  if (!response.ok || typeof result?.url !== 'string' || typeof result?.fileName !== 'string') {
+    throw new Error(result?.error || 'Could not access the resume.');
   }
-  return result.url;
+  return result;
 }
 
 export async function fetchClientSubmissionFitment(submissionId: string, clientOrgId: string): Promise<{

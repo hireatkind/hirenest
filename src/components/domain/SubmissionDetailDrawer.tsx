@@ -1223,7 +1223,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
           <p className="text-sm text-[var(--text-secondary)]">
             {[submission.candidates?.current_title, submission.candidates?.location].filter(Boolean).join(' · ')}
           </p>
-          <ClientResumeDownloadButton submissionId={submission.id} clientOrgId={clientOrgId} />
+          <ClientResumeDownloadButton key={submission.id} submissionId={submission.id} clientOrgId={clientOrgId} />
         </section>
       )}
       {!isLoading && !submission ? (

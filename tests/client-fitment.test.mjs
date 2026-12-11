@@ -25,6 +25,7 @@ test('shared fitment and resume are scoped to the selected client submission', a
   let exactQueries = 0;
   let signed = 0;
   let revoked = false;
+  let documents = [];
   let auditEvents = 0;
   globalThis.setInterval = (...args) => realInterval(...args).unref();
   globalThis.fetch = (input, init) => {
@@ -51,14 +52,19 @@ test('shared fitment and resume are scoped to the selected client submission', a
         return Response.json({ recruiter_match_pct: 65 });
       case '/rest/v1/privacy_acknowledgements':
         return Response.json(revoked ? { action: 'withdrawn' } : null);
+      case '/rest/v1/candidate_evidence_documents':
+        assert.equal(url.searchParams.get('candidate_id'), 'eq.candidate');
+        assert.equal(url.searchParams.get('document_kind'), 'eq.resume');
+        return Response.json(documents);
       case '/rest/v1/privacy_audit_events':
         auditEvents++;
         assert.match(init.body, /resume_accessed/);
         return Response.json(null);
+      case '/storage/v1/object/sign/resumes/candidate/evidence.pdf':
       case '/storage/v1/object/sign/resumes/candidate/approved.pdf':
         signed++;
         assert.equal(JSON.parse(init.body).expiresIn, 60);
-        return Response.json({ signedURL: '/object/sign/resumes/candidate/approved.pdf?token=test-token' });
+        return Response.json({ signedURL: url.pathname.replace('/storage/v1', '') + '?token=test-token' });
       default:
         throw new Error(`Unexpected upstream path ${url.pathname}`);
     }
@@ -88,7 +94,7 @@ test('shared fitment and resume are scoped to the selected client submission', a
     assert.equal(exactQueries, 2);
 
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key';
-    const resume = (identity, org = 'mapout') => fetch(base.replace('/fitment', '/resume') + `?clientOrgId=${org}`, {
+    const resume = (identity, org = 'mapout', preview = false) => fetch(base.replace('/fitment', '/resume') + `?clientOrgId=${org}&preview=${preview}`, {
       headers: { Authorization: `Bearer ${identity}` },
     });
     candidate.resume_path = 'candidate/approved.pdf';
@@ -100,7 +106,7 @@ test('shared fitment and resume are scoped to the selected client submission', a
     candidate.resume_path = null;
     const missing = await resume('hq');
     assert.equal(missing.status, 404);
-    assert.match((await missing.json()).error, /No approved resume/);
+    assert.match((await missing.json()).error, /No resume file was available/);
     candidate.resume_path = 'candidate/approved.pdf';
     revoked = true;
     assert.equal((await resume('client')).status, 403);
@@ -114,6 +120,31 @@ test('shared fitment and resume are scoped to the selected client submission', a
     }
     assert.equal(signed, 2);
     assert.equal(auditEvents, 2);
+
+    candidate.resume_path = 'candidate/rejected.pdf';
+    const evidence = { storage_path: 'candidate/evidence.pdf', submission_id: null, clarification_id: null,
+      candidate_authorized: true, review_status: 'pending', created_at: '2026-12-10T05:30:00Z' };
+    documents = [
+      { ...evidence, storage_path: 'candidate/later.pdf', created_at: '2026-12-12T05:30:00Z' },
+      { ...evidence, storage_path: 'candidate/other.pdf', submission_id: 'different-submission' },
+      { ...evidence, storage_path: 'candidate/rejected.pdf', review_status: 'rejected' },
+      { ...evidence, storage_path: 'candidate/clarification.pdf', clarification_id: 'clarification' },
+      { ...evidence, storage_path: 'candidate/unauthorized.pdf', candidate_authorized: false },
+    ];
+    assert.equal((await resume('client')).status, 404);
+    documents.push(evidence);
+    candidate.resume_path = null;
+    const preview = await resume('client', 'mapout', true);
+    assert.equal(preview.status, 200);
+    const previewLink = await preview.json();
+    assert.match(previewLink.url, /candidate\/evidence\.pdf/);
+    assert.doesNotMatch(previewLink.url, /download=/);
+    assert.equal(previewLink.fileName, 'Test-Candidate-Resume.pdf');
+    const download = await resume('hq');
+    assert.equal(download.status, 200);
+    assert.match((await download.json()).url, /evidence\.pdf\?.*download=Test-Candidate-Resume.pdf/);
+    assert.equal(signed, 4);
+    assert.equal(auditEvents, 4);
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
