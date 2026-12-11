@@ -21,7 +21,7 @@ const DEFAULT_PAGE_SIZE = 25;
 const INTERNAL_SUBMISSION_FIELDS =
   '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)';
 const CLIENT_SUBMISSION_FIELDS =
-  'id, requirement_id, candidate_id, stage, stage_changed_at, shared_with_client_at, is_valid, created_at, updated_at, validation_state, rejected_at, rejection_reason, candidates:candidate_id(id, full_name, current_title, location, total_experience_years, skills, summary, candidate_employment(*)), requirements:requirement_id!inner(id, title, description, skills, min_experience, max_experience, client_org_id, currency, vendor_visible_budget, status, location, work_mode, employment_type, organizations:client_org_id(id, name))';
+  'id, requirement_id, candidate_id, stage, stage_changed_at, shared_with_client_at, is_valid, created_at, updated_at, validation_state, rejected_at, rejection_reason, candidates:candidate_id(id, full_name, current_title, location, total_experience_years, relevant_experience_years:parsed_data->relevant_experience_years, skills, summary, candidate_employment(*)), requirements:requirement_id!inner(id, title, description, skills, min_experience, max_experience, client_org_id, currency, vendor_visible_budget, status, location, work_mode, employment_type, organizations:client_org_id(id, name))';
 
 export async function fetchSubmissions(params: {
   page?: number;

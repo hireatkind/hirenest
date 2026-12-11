@@ -193,6 +193,7 @@ export interface CandidateEmployment {
 
 export interface Candidate {
   candidate_employment?: CandidateEmployment | CandidateEmployment[] | null;
+  relevant_experience_years?: number | null;
   id: string;
   user_id: string | null;
   full_name: string;

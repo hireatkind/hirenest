@@ -8,7 +8,7 @@ test('bulk import defers only matching, retains validation and restores trigger 
  await db.exec(`create role anon; create role authenticated;
  create schema auth; create schema private;
  create function auth.uid() returns uuid language sql as $$select nullif(current_setting('test.user',true),'')::uuid$$;
- create table public.candidates(id uuid primary key, full_name text);
+ create table public.candidates(id uuid primary key, full_name text, parsed_data jsonb default '{"preserved":true}');
  create table public.requirements(id uuid primary key,status text,created_at timestamptz);
  create table public.candidate_matches(candidate_id uuid,requirement_id uuid);
  create table public.match_calls(candidate_id uuid);
@@ -19,14 +19,16 @@ test('bulk import defers only matching, retains validation and restores trigger 
  create trigger candidate_matches after insert on public.candidates for each row execute function private.trg_candidate_matches();
  create function public.create_candidate_with_employment(c jsonb,e jsonb) returns jsonb language plpgsql as $$begin
  if c->>'name'='invalid' then raise exception 'Validation failed';end if;
- insert into public.candidates values((c->>'id')::uuid,c->>'name');
+ insert into public.candidates(id,full_name) values((c->>'id')::uuid,c->>'name');
  return jsonb_build_object('status','created','candidate_id',c->>'id');end$$;`);
  await db.exec(`create function public.trg_fn_recompute_matches_on_candidate() returns trigger language plpgsql as $$begin perform private.recompute_for_candidate(new.id);return null;end$$;
- create trigger trg_recompute_matches_on_candidate after insert or update of full_name on public.candidates for each row execute function public.trg_fn_recompute_matches_on_candidate();`);
+ create trigger trg_recompute_matches_on_candidate after insert or update of full_name, parsed_data on public.candidates for each row execute function public.trg_fn_recompute_matches_on_candidate();`);
  await db.exec(await readFile(new URL('../supabase/47_bulk_import_timeout_repair.sql',import.meta.url),'utf8'));
  const repair=await readFile(new URL('../supabase/48_bulk_import_secondary_trigger_guard.sql',import.meta.url),'utf8');
  await db.exec(repair);
  await db.exec(repair); // Re-running the repair is safe.
+ await db.exec(await readFile(new URL('../supabase/55_fte_candidate_relevant_experience.sql',import.meta.url),'utf8'));
+
 
  const id='10000000-0000-0000-0000-000000000001';
  await assert.rejects(db.query(`select public.create_candidate_for_bulk($1,'{}')`,[JSON.stringify({id,name:'Candidate'})]),/Sign in/);
@@ -34,7 +36,7 @@ test('bulk import defers only matching, retains validation and restores trigger 
  await db.query(`select public.create_candidate_for_bulk($1,'{}')`,[JSON.stringify({id,name:'Candidate'})]);
  assert.equal((await db.query('select count(*)::int as n from public.candidates')).rows[0].n,1);
  assert.equal((await db.query('select count(*)::int as n from public.match_calls')).rows[0].n,0);
- await db.exec(`insert into public.candidates values('20000000-0000-0000-0000-000000000002','Normal');`);
+ await db.exec(`insert into public.candidates(id,full_name) values('20000000-0000-0000-0000-000000000002','Normal');`);
  assert.equal((await db.query('select count(*)::int as n from public.match_calls')).rows[0].n,2);
  await assert.rejects(db.query(`select public.create_candidate_for_bulk($1,'{}')`,[JSON.stringify({id,name:'invalid'})]),/Validation failed/);
  const rid='30000000-0000-0000-0000-000000000003';
@@ -42,5 +44,14 @@ test('bulk import defers only matching, retains validation and restores trigger 
  assert.equal((await db.query('select public.recompute_next_candidate_match_for_import($1) as done',[id])).rows[0].done,true);
  assert.equal((await db.query('select public.recompute_next_candidate_match_for_import($1) as done',[id])).rows[0].done,false);
  await assert.rejects(db.query('select public.recompute_next_candidate_match_for_import($1)',[rid]),/access denied/);
+
+ const fteId='40000000-0000-0000-0000-000000000004';
+ const candidate=JSON.stringify({id:fteId,name:'FTE candidate',p_total_experience_years:4});
+ const createFte=years=>db.query("select public.create_fte_candidate_with_relevant_experience($1,'{\"employment_type\":\"FTE\"}',$2)",[candidate,years]);
+ await assert.rejects(createFte(5),/Relevant experience must be between/);
+ await createFte(0);
+ const { rows }=await db.query('select parsed_data from public.candidates where id=$1',[fteId]);
+ assert.deepEqual(rows[0].parsed_data,{preserved:true,relevant_experience_years:0});
+ assert.equal((await db.query('select count(*)::int as n from public.match_calls where candidate_id=$1',[fteId])).rows[0].n,0);
  } finally {await db.close();}
 });

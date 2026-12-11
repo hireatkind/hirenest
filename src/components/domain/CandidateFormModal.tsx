@@ -30,7 +30,7 @@ import { getContractContactPolicy } from '../../lib/offerOnboarding';
 import { mapSupabaseError } from '../../lib/errors';
 import { useToast } from '../ui/Toast';
 import { OnboardingFields } from './OnboardingFields';
-import { emptyOnboarding, candidateEmploymentPayload, validateCandidateEmployment, type OnboardingDetails } from '../../lib/onboarding';
+import { emptyOnboarding, candidateEmploymentPayload, validateCandidateEmployment, validateFteExperience, type OnboardingDetails } from '../../lib/onboarding';
 import type { EmploymentType } from '../../types/db';
 
 const candidateSchema = z.object({
@@ -40,7 +40,8 @@ const candidateSchema = z.object({
   linkedin_url: z.string().optional(),
   current_title: z.string().min(2, 'Current title is required'),
   location: z.string().min(2, 'Location is required'),
-  total_experience_years: z.coerce.number().min(0, 'Experience must be >= 0'),
+  total_experience_years: z.union([z.number(), z.string().trim().min(1, 'Enter total experience')])
+    .transform(Number).pipe(z.number().min(0, 'Experience must be at least 0')),
   summary: z.string().optional(),
 });
 
@@ -57,7 +58,8 @@ interface BulkCandidateItem {
   phone: string;
   linkedin_url: string;
   location: string;
-  total_experience_years: number;
+  total_experience_years: number | null;
+  relevantExperience: string;
   skills: string[];
   summary: string;
   status: 'parsing' | 'ready' | 'creating' | 'created' | 'duplicate' | 'error';
@@ -72,6 +74,13 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 function validateBulkItem(item: BulkCandidateItem): Record<string, string> {
   const errors: Record<string, string> = {};
   try { validateCandidateEmployment(item.employment); } catch (error) { errors.employment = error instanceof Error ? error.message : String(error); }
+  if (item.employment.employment_type === 'FTE') {
+    try {
+      validateFteExperience(item.total_experience_years ?? NaN, item.relevantExperience);
+    } catch (error) {
+      errors.experience = error instanceof Error ? error.message : String(error);
+    }
+  }
   if (!item.full_name.trim()) errors.full_name = 'Name is required';
   if (item.email && !EMAIL_RE.test(item.email.trim()))
     errors.email = item.email.includes(' ')
@@ -117,6 +126,8 @@ export const CandidateFormModal: React.FC<{
 
   // Single candidate state
   const [skills, setSkills] = useState<string[]>([]);
+  const [relevantExperience, setRelevantExperience] = useState('');
+  const [experienceError, setExperienceError] = useState<string | null>(null);
   const [skillsError, setSkillsError] = useState<string | null>(null);
   const [contactError, setContactError] = useState<string | null>(null);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
@@ -154,7 +165,6 @@ export const CandidateFormModal: React.FC<{
       linkedin_url: '',
       current_title: '',
       location: '',
-      total_experience_years: 3,
       summary: '',
     },
   });
@@ -167,6 +177,8 @@ export const CandidateFormModal: React.FC<{
       setParsedSuccessBanner(null);
       setFileError(null);
       setSkillsError(null);
+      setRelevantExperience('');
+      setExperienceError(null);
       setContactError(null);
       setSelectedVendorOrgId('');
     }
@@ -276,7 +288,8 @@ export const CandidateFormModal: React.FC<{
       phone: '',
       linkedin_url: '',
       location: 'Hyderabad, India',
-      total_experience_years: 3,
+      total_experience_years: null,
+      relevantExperience: '',
       skills: [],
       summary: '',
       status: 'parsing',
@@ -380,6 +393,7 @@ export const CandidateFormModal: React.FC<{
 
       try {
         const omitContact = item.employment.employment_type !== 'FTE';
+        const relevantYears = omitContact ? undefined : validateFteExperience(item.total_experience_years ?? NaN, item.relevantExperience);
         const createParams = {
           p_employment: candidateEmploymentPayload(item.employment),
           p_full_name: item.full_name.trim() || 'Candidate',
@@ -388,7 +402,7 @@ export const CandidateFormModal: React.FC<{
           p_linkedin_url: item.linkedin_url.trim() || null,
           p_current_title: item.current_title.trim() || 'Software Engineer',
           p_location: item.location.trim() || 'Hyderabad, India',
-          p_total_experience_years: Number(item.total_experience_years) || 3,
+          p_total_experience_years: item.total_experience_years ?? 0,
           p_skills: item.skills.length > 0 ? item.skills : ['SQL', 'System Design'],
           p_summary: item.summary.trim() || null,
           p_resume_hash: item.resumeHash || null,
@@ -398,12 +412,12 @@ export const CandidateFormModal: React.FC<{
         // resolves to the existing candidate if the first call committed.
         let result: Awaited<ReturnType<typeof createBulkCandidateRpc>>;
         try {
-          result = await createBulkCandidateRpc(createParams);
+          result = await createBulkCandidateRpc(createParams, relevantYears);
         } catch (error) {
           const message = mapSupabaseError(error);
           const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
           if (code !== '57014' && !/statement timeout|57014|504 Gateway Timeout/i.test(message)) throw error;
-          result = await createBulkCandidateRpc(createParams);
+          result = await createBulkCandidateRpc(createParams, relevantYears);
         }
 
         if (result.status === 'duplicate') {
@@ -523,6 +537,16 @@ export const CandidateFormModal: React.FC<{
       }
     }
     setContactError(null);
+    setExperienceError(null);
+    let relevantYears: number | undefined;
+    if (employment.employment_type === 'FTE') {
+      try {
+        relevantYears = validateFteExperience(values.total_experience_years, relevantExperience);
+      } catch (error) {
+        setExperienceError(mapSupabaseError(error));
+        return;
+      }
+    }
     setSubmitting(true);
 
     try {
@@ -543,7 +567,7 @@ export const CandidateFormModal: React.FC<{
         p_skills: skills,
         p_summary: values.summary || null,
         p_resume_hash: resumeHash || null,
-      });
+      }, relevantYears);
 
       if (result.status === 'duplicate') {
         setDupMatchType(result.match_type || 'record match');
@@ -572,6 +596,7 @@ export const CandidateFormModal: React.FC<{
           parsed_data: {
             open_to_contract: openToContract,
             domain_category: domainCategory,
+            ...(relevantYears !== undefined ? { relevant_experience_years: relevantYears } : {}),
           },
         }).catch(() => undefined);
       }
@@ -816,11 +841,24 @@ export const CandidateFormModal: React.FC<{
               <Input
                 label="Total experience (years)"
                 type="number"
-                step="0.5"
+                min={0}
+                step="any"
                 {...register('total_experience_years')}
                 error={errors.total_experience_years?.message}
               />
             </div>
+
+            {employment.employment_type === 'FTE' && (
+              <Input
+                label="Relevant experience (years)"
+                type="number"
+                min={0}
+                step="any"
+                value={relevantExperience}
+                onChange={(event) => { setRelevantExperience(event.target.value); setExperienceError(null); }}
+                error={experienceError ?? undefined}
+              />
+            )}
 
             <SkillsChipInput
               label="Skills"
@@ -1071,19 +1109,32 @@ export const CandidateFormModal: React.FC<{
                           }
                         />
                         <Input
-                          label="Exp (yrs)"
+                          label="Total experience (years)"
                           type="number"
-                          step="0.5"
-                          value={String(item.total_experience_years)}
+                          min={0}
+                          step="any"
+                          value={item.total_experience_years ?? ''}
                           onChange={(e) =>
                             updateBulkItemField(
                               item.id,
                               'total_experience_years',
-                              Number(e.target.value) || 0
+                              e.target.value === '' ? null : Number(e.target.value)
                             )
                           }
                         />
                       </div>
+
+                      {item.employment.employment_type === 'FTE' && (
+                        <Input
+                          label="Relevant experience (years)"
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={item.relevantExperience}
+                          error={item.fieldErrors?.experience}
+                          onChange={(event) => updateBulkItemField(item.id, 'relevantExperience', event.target.value)}
+                        />
+                      )}
 
                       <fieldset disabled={item.status === 'created' || item.status === 'creating' || item.status === 'duplicate'}><OnboardingFields value={item.employment} onChange={(next) => updateBulkItemField(item.id, 'employment', next)} kind="candidate" employmentOnly /></fieldset>
                       {item.employment.employment_type !== 'FTE' ? (

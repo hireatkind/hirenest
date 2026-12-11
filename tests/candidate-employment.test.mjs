@@ -7,7 +7,7 @@ import path from 'node:path';
 const output=path.resolve('node_modules/.cache/candidate-employment-test.mjs');
 await mkdir(path.dirname(output),{recursive:true});
 await build({stdin:{contents:`
- export {emptyOnboarding,candidateEmploymentPayload,validateCandidateEmployment} from './src/lib/onboarding';
+ export {emptyOnboarding,candidateEmploymentPayload,validateCandidateEmployment,validateFteExperience} from './src/lib/onboarding';
  import React from 'react';
  import {renderToStaticMarkup} from 'react-dom/server';
  import {OnboardingFields} from './src/components/domain/OnboardingFields';
@@ -15,7 +15,7 @@ await build({stdin:{contents:`
  export const fields = value => renderToStaticMarkup(React.createElement(OnboardingFields,{value,onChange:()=>{},kind:'candidate',employmentOnly:true}));
  export const summary = value => renderToStaticMarkup(React.createElement(CandidateEmploymentSummary,{candidate:{candidate_employment:value}}));
 `,resolveDir:process.cwd(),loader:'tsx'},outfile:output,bundle:true,platform:'node',format:'esm',packages:'external'});
-const {emptyOnboarding,candidateEmploymentPayload,validateCandidateEmployment,fields,summary}=await import(pathToFileURL(output));
+const {emptyOnboarding,candidateEmploymentPayload,validateCandidateEmployment,validateFteExperience,fields,summary}=await import(pathToFileURL(output));
 await unlink(output);
 test('FTE upload form provides editable salary and all notice choices; serving notice exposes LWD',()=>{
  const html=fields({...emptyOnboarding,notice_period:'serving'});
@@ -52,4 +52,11 @@ test('FTE last working day can be saved for immediate joiners and is clearly lab
  assert.match(fields(details),/Last working day \(optional\)/);
  assert.match(summary(details),/Current \/ last company: Mirkal/);
  assert.match(summary(details),/Last working day: 2026-12-05/);
+});
+
+test('FTE relevant experience allows zero and decimals up to the total', () => {
+ assert.equal(validateFteExperience(0, '0'), 0);
+ assert.equal(validateFteExperience(5, '2.75'), 2.75);
+ assert.throws(() => validateFteExperience(5, ''));
+ assert.throws(() => validateFteExperience(5, '5.1'));
 });

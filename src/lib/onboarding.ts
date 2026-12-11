@@ -108,6 +108,18 @@ export function cleanOnboarding(d: OnboardingDetails, kind: RegistrationKind) {
       delete out[key];
   return out;
 }
+export function validateFteExperience(total: number, relevantInput: string): number {
+  if (!Number.isFinite(total) || total < 0 || total > 60) {
+    throw new Error('Enter total experience between 0 and 60 years.');
+  }
+  if (!relevantInput.trim()) throw new Error('Enter relevant experience in years. Enter 0 if none.');
+  const relevant = Number(relevantInput);
+  if (!Number.isFinite(relevant) || relevant < 0 || relevant > total) {
+    throw new Error('Relevant experience must be between 0 and total experience.');
+  }
+  return relevant;
+}
+
 export function validateOnboarding(
   d: OnboardingDetails,
   kind: RegistrationKind,
