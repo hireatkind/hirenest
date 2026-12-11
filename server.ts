@@ -6,6 +6,8 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import dotenv from 'dotenv';
 import { createClient } from '@supabase/supabase-js';
+import { computeFineTunedCandidateMatch, decomposeCompoundSkills } from './src/lib/matchingEngine';
+import { isSubmissionApprovedForClientVisibility } from './src/lib/offerOnboarding';
 import { matchesVendorCapabilities } from './src/lib/vendorRequirementEligibility';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
@@ -65,7 +67,7 @@ import {
   INITIAL_PRIVACY_INCIDENTS,
   INITIAL_PRIVACY_AUDIT_EVENTS,
 } from './src/lib/dpdpPrivacy';
-import type { AppRole, Requirement } from './src/types/db';
+import type { AppRole, Candidate, CandidateMatch, Requirement, Submission } from './src/types/db';
 
 dotenv.config();
 
@@ -2713,6 +2715,95 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     });
 
     res.status(decision.allowed ? 200 : 403).json(decision);
+  });
+
+  // Exact shared-submission evidence. Admin preview uses the selected client scope.
+  app.get('/api/client/submissions/:id/fitment', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = await authenticateStaffingCaller(req, { strict: true });
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.message });
+      return;
+    }
+    const client = auth.role === 'client_manager' || auth.role === 'client_member';
+    const hq = auth.role === 'admin' || auth.role === 'recruiter';
+    const requestedOrgId = typeof req.query.clientOrgId === 'string' ? req.query.clientOrgId : '';
+    const clientOrgId = client ? auth.orgId : hq ? requestedOrgId : null;
+    if (!clientOrgId || (client && requestedOrgId && requestedOrgId !== clientOrgId)) {
+      res.status(403).json({ error: 'Client submission access required.' });
+      return;
+    }
+
+    try {
+      const caller = createClient(process.env.VITE_SUPABASE_URL!, process.env.VITE_SUPABASE_ANON_KEY!, {
+        global: { headers: { Authorization: req.headers.authorization! } },
+        auth: { persistSession: false },
+      });
+      const { data, error } = await caller.from('submissions')
+        .select('id, requirement_id, candidate_id, stage, is_valid, shared_with_client_at, candidates:candidate_id(*), requirements:requirement_id!inner(*)')
+        .eq('id', req.params.id).eq('requirements.client_org_id', clientOrgId)
+        .not('shared_with_client_at', 'is', null).maybeSingle();
+      if (error) throw error;
+
+      const submission = data as Submission | null;
+      const requirement = submission?.requirements;
+      const candidate = submission?.candidates as Candidate | null;
+      if (!submission || !requirement || !candidate || !isSubmissionApprovedForClientVisibility(submission, clientOrgId)) {
+        res.status(404).json({ error: 'Shared candidate scorecard not found.' });
+        return;
+      }
+
+      const [storedMatch, assessment] = await Promise.all([
+        caller.from('candidate_matches').select('id, override_score, calculated_at')
+          .eq('requirement_id', submission.requirement_id).eq('candidate_id', submission.candidate_id).maybeSingle(),
+        caller.from('submission_assessments')
+          .select('recruiter_match_pct, recruiter_matched_skills, recruiter_missing_skills, reviewed_at')
+          .eq('submission_id', submission.id).maybeSingle(),
+      ]);
+      if (storedMatch.error) throw storedMatch.error;
+      if (assessment.error) throw assessment.error;
+
+      const evaluated = computeFineTunedCandidateMatch(
+        { ...requirement, skills: decomposeCompoundSkills(requirement.skills || []) },
+        candidate, storedMatch.data,
+      );
+      const match: CandidateMatch = {
+        id: storedMatch.data?.id || submission.id,
+        requirement_id: submission.requirement_id,
+        candidate_id: submission.candidate_id,
+        computed_score: evaluated.computed_score,
+        final_score: evaluated.final_score,
+        skill_score: evaluated.skill_score,
+        experience_score: evaluated.experience_score,
+        domain_score: evaluated.domain_score,
+        seniority_score: evaluated.seniority_score,
+        matched_skills: evaluated.matched_skills,
+        unproven_skills: evaluated.unproven_skills,
+        experience_note: evaluated.experience_note,
+        evidence: null,
+        engine_version: 'v2.2-4d-weighted',
+        calculated_at: storedMatch.data?.calculated_at ?? new Date().toISOString(),
+        override_score: storedMatch.data?.override_score ?? null,
+        override_reason: null,
+        overridden_by: null,
+        overridden_at: null,
+      };
+      res.json({
+        match,
+        assessment: assessment.data,
+        candidate: {
+          full_name: candidate.full_name, current_title: candidate.current_title,
+          location: candidate.location, total_experience_years: candidate.total_experience_years,
+        },
+        requirement: {
+          title: requirement.title, location: requirement.location, work_mode: requirement.work_mode,
+          min_experience: requirement.min_experience, max_experience: requirement.max_experience,
+        },
+      });
+    } catch (error) {
+      console.error('[client-fitment]', error instanceof Error ? error.message : 'Could not load scorecard');
+      res.status(500).json({ error: 'Could not load the shared scorecard.' });
+    }
   });
 
   // Requirement update fallback uses the verified caller JWT and existing RLS.

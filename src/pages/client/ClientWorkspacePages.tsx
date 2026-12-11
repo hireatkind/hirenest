@@ -36,7 +36,7 @@ import {
   RequirementStatusBadge,
   StageBadge,
 } from '../../components/domain/DomainBadges';
-import { MatchEvidencePanel } from '../../components/domain/MatchEvidence';
+import { FitmentScoreCard } from '../../components/domain/FitmentScoreCard';
 import { RequirementFormModal } from '../../components/domain/RequirementFormModal';
 import { SubmissionDetailDrawer } from '../../components/domain/SubmissionDetailDrawer';
 import { AiScoreCell, useAiInterviewSummaries } from '../../components/domain/AiScore';
@@ -53,13 +53,12 @@ import {
   softDeleteRequirement,
   consolidateDuplicateRequirements,
 } from '../../api/requirements';
-import { fetchClientSubmissionStageCounts, fetchSubmissions } from '../../api/submissions';
+import { fetchClientSubmissionFitment, fetchClientSubmissionStageCounts, fetchSubmissions } from '../../api/submissions';
 import {
   fetchInterviews,
   fetchMyPendingFeedback,
   updateInterviewStatusRpc,
 } from '../../api/interviews';
-import { fetchMatchesForRequirement } from '../../api/candidates';
 import { useAuth } from '../../auth/AuthProvider';
 import {
   detectDuplicateRequirementGroups,
@@ -1108,8 +1107,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
     candExp?: number | null;
     candTitle?: string | null;
   } | null>(null);
-  const [evidenceReqId, setEvidenceReqId] = useState<string | null>(null);
-  const [evidenceCandId, setEvidenceCandId] = useState<string | null>(null);
+  const [fitmentSubmissionId, setFitmentSubmissionId] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['client_submissions', profile?.org_id, page, stageFilter, requirementId],
@@ -1124,11 +1122,11 @@ export const ClientCandidatesReviewPage: React.FC = () => {
     enabled: Boolean(profile?.org_id),
   });
 
-  const { data: matchEvidenceData } = useQuery({
-    queryKey: ['client_match_evidence', evidenceReqId],
-    queryFn: () =>
-      fetchMatchesForRequirement({ requirementId: evidenceReqId!, page: 1, pageSize: 100 }),
-    enabled: Boolean(evidenceReqId),
+  const fitment = useQuery({
+    queryKey: ['client_submission_fitment', profile?.org_id, fitmentSubmissionId],
+    queryFn: () => fetchClientSubmissionFitment(fitmentSubmissionId!, profile!.org_id!),
+    enabled: Boolean(fitmentSubmissionId && profile?.org_id),
+    retry: false,
   });
 
   const { data: stageCounts } = useQuery({
@@ -1136,10 +1134,6 @@ export const ClientCandidatesReviewPage: React.FC = () => {
     queryFn: () => fetchClientSubmissionStageCounts(profile!.org_id!, requirementId),
     enabled: Boolean(profile?.org_id),
   });
-
-  const activeEvidenceMatch = matchEvidenceData?.data.find(
-    (m) => m.candidate_id === evidenceCandId
-  );
 
   const aiSummaries = useAiInterviewSummaries((data?.data || []).map((x) => x.id)).data;
 
@@ -1226,12 +1220,9 @@ export const ClientCandidatesReviewPage: React.FC = () => {
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => {
-                        setEvidenceReqId(sub.requirement_id);
-                        setEvidenceCandId(sub.candidate_id);
-                      }}
+                      onClick={() => setFitmentSubmissionId(sub.id)}
                     >
-                      Match evidence
+                      Scorecard &amp; evidence
                     </Button>
                     <Button
                       size="sm"
@@ -1293,22 +1284,21 @@ export const ClientCandidatesReviewPage: React.FC = () => {
         </div>
       )}
 
-      <Dialog
-        open={Boolean(evidenceReqId && evidenceCandId)}
-        onClose={() => {
-          setEvidenceReqId(null);
-          setEvidenceCandId(null);
-        }}
-        title="Match evidence"
-      >
-        {activeEvidenceMatch ? (
-          <MatchEvidencePanel match={activeEvidenceMatch} />
-        ) : (
-          <p className="text-[13px] text-[var(--text-secondary)]">
-            Match score record is being calculated or not available for this pair.
-          </p>
-        )}
-      </Dialog>
+      {fitmentSubmissionId && (fitment.data ? (
+        <FitmentScoreCard
+          open
+          onClose={() => setFitmentSubmissionId(null)}
+          {...fitment.data}
+          canDownload={false}
+          showMatchEvidence
+        />
+      ) : (
+        <Dialog open onClose={() => setFitmentSubmissionId(null)} title="Scorecard & evidence">
+          {fitment.error ? (
+            <ErrorState message={mapSupabaseError(fitment.error)} onRetry={() => fitment.refetch()} />
+          ) : <TableSkeleton rows={3} cols={2} />}
+        </Dialog>
+      ))}
 
       <SubmissionDetailDrawer
         submissionId={drawerSubId}

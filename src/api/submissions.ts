@@ -3,7 +3,10 @@ import { CLIENT_REVIEW_STAGES, isSubmissionApprovedForClientVisibility } from '.
 import type {
   AppRole,
   ApplyToRequirementResult,
+  Candidate,
+  CandidateMatch,
   CandidateSource,
+  Requirement,
   Submission,
   SubmissionAssessment,
   SubmissionClarification,
@@ -102,6 +105,26 @@ export async function fetchClientSubmissionStageCounts(clientOrgId: string, requ
     }
     if (data.length < pageSize) return { total, counts };
   }
+}
+
+export async function fetchClientSubmissionFitment(submissionId: string, clientOrgId: string): Promise<{
+  match: CandidateMatch;
+  candidate: Pick<Candidate, 'full_name' | 'current_title' | 'location' | 'total_experience_years'>;
+  requirement: Pick<Requirement, 'title' | 'location' | 'work_mode' | 'min_experience' | 'max_experience'>;
+  assessment: Pick<SubmissionAssessment, 'recruiter_match_pct' | 'recruiter_matched_skills' |
+    'recruiter_missing_skills' | 'reviewed_at'> | null;
+}> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (!data.session) throw new Error('Sign in to view the shared scorecard.');
+  const params = new URLSearchParams({ clientOrgId });
+  const response = await fetch(`/api/client/submissions/${encodeURIComponent(submissionId)}/fitment?${params}`, {
+    headers: { Authorization: `Bearer ${data.session.access_token}` },
+  });
+  if (!response.ok) {
+    throw new Error(response.status === 404 ? 'Shared candidate scorecard not found.' : 'Could not load the shared scorecard.');
+  }
+  return response.json();
 }
 
 export async function fetchSubmissionStageHistory(

@@ -15,9 +15,15 @@
  */
 import React, { useRef, useState } from 'react';
 import { Download, ShieldCheck, AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
-import { Button, Badge, Dialog } from '../ui/kit';
+import { Button, Dialog } from '../ui/kit';
 import type { CandidateMatch, SubmissionAssessment, Candidate, Requirement } from '../../types/db';
 import { formatLocalDate } from '../../lib/format';
+import { MatchEvidencePanel } from './MatchEvidence';
+
+type FitmentCandidate = Pick<Candidate, 'full_name' | 'current_title' | 'location' | 'total_experience_years'>;
+type FitmentRequirement = Pick<Requirement, 'title' | 'location' | 'work_mode' | 'min_experience' | 'max_experience'>;
+export type FitmentAssessment = Pick<SubmissionAssessment, 'recruiter_match_pct' | 'recruiter_matched_skills' |
+  'recruiter_missing_skills' | 'reviewed_at'> & Partial<Pick<SubmissionAssessment, 'recruiter_notes'>>;
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -26,23 +32,6 @@ function scoreColor(s: number) {
   if (s >= 65) return '#1D5FD1';
   if (s >= 50) return '#D99A2B';
   return '#C0392B';
-}
-
-function ScoreGauge({ score, label }: { score: number; label: string }) {
-  const color = scoreColor(score);
-  return (
-    <div className="flex flex-col items-center gap-1">
-      <div
-        className="relative flex h-16 w-16 items-center justify-center rounded-full text-white font-bold text-[18px]"
-        style={{ background: `conic-gradient(${color} ${score * 3.6}deg, #e5e7eb ${score * 3.6}deg)` }}
-      >
-        <div className="absolute inset-[6px] rounded-full bg-white flex items-center justify-center">
-          <span className="text-[16px] font-bold" style={{ color }}>{score}</span>
-        </div>
-      </div>
-      <span className="text-[11px] text-[#6b7280] font-medium">{label}</span>
-    </div>
-  );
 }
 
 function DimBar({ label, score, weight, color }: { label: string; score: number; weight: string; color: string }) {
@@ -61,9 +50,9 @@ function DimBar({ label, score, weight, color }: { label: string; score: number;
 
 function SkillChip({ skill, tone }: { skill: string; tone: 'match' | 'miss' | 'verify' }) {
   const styles = {
-    match: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    miss: 'bg-red-50 text-red-700 border-red-200',
-    verify: 'bg-amber-50 text-amber-700 border-amber-200',
+    match: 'bg-[#ecfdf5] text-[#047857] border-[#a7f3d0]',
+    miss: 'bg-[#fef2f2] text-[#b91c1c] border-[#fecaca]',
+    verify: 'bg-[#fffbeb] text-[#b45309] border-[#fde68a]',
   };
   return (
     <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${styles[tone]}`}>
@@ -79,9 +68,9 @@ function SkillChip({ skill, tone }: { skill: string; tone: 'match' | 'miss' | 'v
 
 interface ScoreCardBodyProps {
   match: CandidateMatch;
-  candidate: Candidate;
-  requirement: Requirement;
-  assessment: SubmissionAssessment | null;
+  candidate: FitmentCandidate;
+  requirement: FitmentRequirement;
+  assessment: FitmentAssessment | null;
   generatedAt: string;
   clientName?: string;
 }
@@ -98,7 +87,7 @@ export const ScoreCardBody = React.forwardRef<HTMLDivElement, ScoreCardBodyProps
     );
 
     const recruiterTotal = assessment?.recruiter_match_pct ?? null;
-    const finalDisplay = match.override_score ?? recruiterTotal ?? aiTotal;
+    const finalDisplay = match.override_score ?? recruiterTotal ?? match.computed_score;
     const finalColor = scoreColor(finalDisplay);
 
     // experience gap
@@ -119,12 +108,12 @@ export const ScoreCardBody = React.forwardRef<HTMLDivElement, ScoreCardBodyProps
     const recruiterMissing  = assessment?.recruiter_missing_skills  ?? [];
     const recruiterNotes    = assessment?.recruiter_notes   ?? null;
     const reviewedAt        = assessment?.reviewed_at       ?? null;
-    const hasScreening      = !!(recruiterMatched.length || recruiterMissing.length || recruiterNotes);
+    const hasScreening      = !!(recruiterMatched.length || recruiterMissing.length || recruiterNotes || recruiterTotal != null);
 
     return (
       <div
         ref={ref}
-        className="bg-white text-[#111827] font-sans"
+        className="bg-[#ffffff] text-[#111827] font-sans"
         style={{ width: 740, fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif', padding: 32 }}
       >
         {/* ── HEADER ── */}
@@ -145,12 +134,12 @@ export const ScoreCardBody = React.forwardRef<HTMLDivElement, ScoreCardBodyProps
           {/* Final Score Badge */}
           <div className="flex flex-col items-center gap-1 ml-4">
             <div
-              className="h-20 w-20 rounded-full flex items-center justify-center text-white font-bold text-[26px]"
+              className="h-20 w-20 rounded-full flex items-center justify-center text-[#ffffff] font-bold text-[26px]"
               style={{
-                background: `conic-gradient(${finalColor} ${finalDisplay * 3.6}deg, #e5e7eb ${finalDisplay * 3.6}deg)`,
+                border: `6px solid ${finalColor}`,
               }}
             >
-              <div className="h-[62px] w-[62px] rounded-full bg-white flex items-center justify-center">
+              <div className="h-[62px] w-[62px] rounded-full bg-[#ffffff] flex items-center justify-center">
                 <span className="text-[22px] font-bold" style={{ color: finalColor }}>{finalDisplay}</span>
               </div>
             </div>
@@ -333,12 +322,13 @@ interface FitmentScoreCardProps {
   open: boolean;
   onClose: () => void;
   match: CandidateMatch;
-  candidate: Candidate;
-  requirement: Requirement;
-  assessment?: SubmissionAssessment | null;
+  candidate: FitmentCandidate;
+  requirement: FitmentRequirement;
+  assessment?: FitmentAssessment | null;
   clientName?: string;
   /** admin or recruiter → can download; vendor → view only */
   canDownload: boolean;
+  showMatchEvidence?: boolean;
 }
 
 export const FitmentScoreCard: React.FC<FitmentScoreCardProps> = ({
@@ -350,27 +340,43 @@ export const FitmentScoreCard: React.FC<FitmentScoreCardProps> = ({
   assessment = null,
   clientName,
   canDownload,
+  showMatchEvidence = false,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState(false);
   const generatedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 
   const handleDownload = async () => {
     if (!cardRef.current) return;
     setDownloading(true);
+    setDownloadError(false);
     try {
       const { default: html2canvas } = await import('html2canvas');
       const canvas = await html2canvas(cardRef.current, {
         scale: 2,
         useCORS: true,
         backgroundColor: '#ffffff',
+        onclone: (doc) => {
+          doc.documentElement.style.backgroundColor = '#ffffff';
+          doc.body.style.backgroundColor = '#ffffff';
+        },
       });
       const link = document.createElement('a');
       link.download = `HireNest-Fitment-${candidate.full_name.replace(/\s+/g, '_')}-${requirement.title.replace(/\s+/g, '_')}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!png?.size) throw new Error('Empty scorecard image');
+      const url = URL.createObjectURL(png);
+      link.href = url;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
     } catch {
-      alert('Could not generate image. Please try again.');
+      setDownloadError(true);
     } finally {
       setDownloading(false);
     }
@@ -384,12 +390,12 @@ export const FitmentScoreCard: React.FC<FitmentScoreCardProps> = ({
       description={
         canDownload
           ? 'Download and share with the client. Includes AI score, dimension breakdown, skill gaps, and recruiter screening assessment.'
-          : 'Candidate fitment scorecard — view only. Download available to HireNest recruiters.'
+          : showMatchEvidence ? 'Candidate fitment and evidence shared by HireNest.' : 'Candidate fitment scorecard — view only. Download available to HireNest recruiters.'
       }
       maxWidth="max-w-[820px]"
     >
       {/* Scrollable preview */}
-      <div className="overflow-auto max-h-[70vh] rounded-lg border border-[var(--border)] bg-white shadow-inner">
+      <div className="overflow-auto max-h-[70vh] rounded-lg border border-[var(--border)] bg-[#ffffff] shadow-inner">
         <ScoreCardBody
           ref={cardRef}
           match={match}
@@ -401,12 +407,17 @@ export const FitmentScoreCard: React.FC<FitmentScoreCardProps> = ({
         />
       </div>
 
+      {showMatchEvidence && <div className="mt-4"><MatchEvidencePanel match={match} /></div>}
+      {downloadError && <p role="alert" className="mt-3 text-sm text-[var(--status-danger)]">
+        Could not download the scorecard. Please try again.
+      </p>}
+
       {/* Footer actions */}
       <div className="flex items-center justify-between pt-3 mt-2 border-t border-[var(--border)]">
         <div className="text-[12px] text-[var(--text-secondary)]">
           {canDownload
             ? 'Download as PNG to share with the client via email or portal.'
-            : '🔒 Download restricted to HireNest recruiters. Contact your account manager to request a copy.'}
+            : showMatchEvidence ? '' : '🔒 Download restricted to HireNest recruiters. Contact your account manager to request a copy.'}
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={onClose}>
