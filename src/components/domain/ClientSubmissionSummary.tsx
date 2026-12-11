@@ -2,7 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchSharedProfileDetails } from '../../api/submissions';
 import { formatLocalDate } from '../../lib/format';
-import { NOTICE_OPTIONS } from '../../lib/onboarding';
+import { formatAnnualCandidateCtc, NOTICE_OPTIONS } from '../../lib/onboarding';
 import type { Submission } from '../../types/db';
 
 export function ClientSubmissionSummary({ submission, clientOrgId }: {
@@ -22,8 +22,8 @@ export function ClientSubmissionSummary({ submission, clientOrgId }: {
     ? [['Mobile', contacts?.phone], ['Email', contacts?.email], ['Address', contacts?.address]] as const
     : [];
 
-  const currencyAmount = (amount: number | null | undefined) =>
-    amount != null && employment ? `${employment.currency} ${amount.toLocaleString('en-IN')}` : null;
+  const annualCtc = (amount: number | null | undefined) =>
+    employment ? formatAnnualCandidateCtc(amount, employment.currency) : null;
   const notice = candidate?.notice_period_days != null
     ? `${candidate.notice_period_days} days`
     : NOTICE_OPTIONS.find((option) => option.value === employment?.notice_period)?.label;
@@ -35,8 +35,8 @@ export function ClientSubmissionSummary({ submission, clientOrgId }: {
     ['Current / last company', employment?.current_company],
     ['Total experience (years)', candidate?.total_experience_years],
     ['Relevant experience (years)', candidate?.relevant_experience_years],
-    ['Current annual CTC', currencyAmount(employment?.current_ctc)],
-    ['Expected annual CTC', currencyAmount(employment?.expected_ctc)],
+    ['Current CTC', annualCtc(employment?.current_ctc)],
+    ['Expected CTC (ECTC)', annualCtc(employment?.expected_ctc)],
     ['Notice period', notice],
     ['Last working day', employment?.last_working_day ? formatLocalDate(employment.last_working_day) : null],
     ['Current location', candidate?.location],

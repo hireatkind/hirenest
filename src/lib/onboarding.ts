@@ -5,6 +5,18 @@ export const NOTICE_OPTIONS = [
   { value: "30_plus", label: "30 Days+" },
   { value: "serving", label: "Serving Notice Period" },
 ];
+export function formatAnnualCandidateCtc(amount: number | string | null | undefined, currency: string): string | null {
+  if (amount == null || (typeof amount === 'string' && !amount.trim())) return null;
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return null;
+  if (currency !== 'INR') return `${currency} ${value.toLocaleString('en-IN')}`;
+
+  // Legacy INR fields have no unit flag. They contain both lakh shorthand
+  // and full rupee amounts, so keep the stored value and infer units for display.
+  const lakhs = value >= 10_000 ? value / 100_000 : value;
+  return `${lakhs.toLocaleString('en-IN', { maximumFractionDigits: 5 })} LPA`;
+}
+
 export interface OnboardingDetails {
   phone: string;
   designation: string;
