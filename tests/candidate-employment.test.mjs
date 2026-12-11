@@ -42,7 +42,7 @@ test('employment validation rejects negative salary and missing serving-notice L
 });
 test('submission summary displays linked salary, notice, LWD and joining details; hidden data stays unavailable',()=>{
  const html=summary({employment_type:'FTE',currency:'INR',current_company:'Agency',current_ctc:500000,expected_ctc:700000,notice_period:'serving',last_working_day:'2026-12-01',expected_joining_date:'2026-12-02',joining_availability:'After notice'});
- for(const text of ['FTE','Agency','500,000','700,000','Serving Notice Period','2026-12-01','2026-12-02','After notice'])assert.ok(html.includes(text));
+ for(const text of ['FTE','Agency','5 LPA','7 LPA','Serving Notice Period','2026-12-01','2026-12-02','After notice'])assert.ok(html.includes(text));
  assert.ok(summary(null).includes('Employment details unavailable'));
 });
 
@@ -52,4 +52,11 @@ test('FTE last working day can be saved for immediate joiners and is clearly lab
  assert.match(fields(details),/Last working day \(optional\)/);
  assert.match(summary(details),/Current \/ last company: Mirkal/);
  assert.match(summary(details),/Last working day: 2026-12-05/);
+});
+
+test('FTE summary displays lakh shorthand and full INR amounts as LPA', () => {
+ const profile={employment_type:'FTE',currency:'INR',current_ctc:28,expected_ctc:32};
+ assert.match(summary(profile), /CTC: 28 LPA · ECTC: 32 LPA/);
+ assert.match(summary({...profile,current_ctc:0,expected_ctc:3250000}), /CTC: 0 LPA · ECTC: 32.5 LPA/);
+ assert.match(summary({...profile,currency:'USD',current_ctc:50000,expected_ctc:null}), /CTC: USD 50,000 · ECTC: Not provided/);
 });
