@@ -2759,6 +2759,28 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     }
   }
 
+  app.get('/api/client/submissions/:id/fte-employment', requireSharedClientSubmission, async (_req, res) => {
+    const { caller, submission, auth } = res.locals.sharedClientSubmission as {
+      caller: SupabaseClient; submission: Submission; auth: PrivacyActor;
+    };
+    // Admin preview retains the staff member's existing employment permissions.
+    const client = auth.role === 'client_manager' || auth.role === 'client_member';
+    const db = client ? getSupabaseAdmin() : caller;
+    if (!db) {
+      res.status(503).json({ error: 'Shared employment details are temporarily unavailable.' });
+      return;
+    }
+    try {
+      const { data, error } = await db.from('candidate_employment')
+        .select('current_company, current_ctc, expected_ctc, currency, notice_period, last_working_day')
+        .eq('candidate_id', submission.candidate_id).eq('employment_type', 'FTE').maybeSingle();
+      if (error) throw error;
+      res.json(data);
+    } catch {
+      res.status(500).json({ error: 'Could not load shared employment details.' });
+    }
+  });
+
   app.get('/api/client/submissions/:id/resume', requireSharedClientSubmission, async (_req, res) => {
     const { submission, auth, clientOrgId } = res.locals.sharedClientSubmission as {
       submission: Submission; auth: PrivacyActor; clientOrgId: string;

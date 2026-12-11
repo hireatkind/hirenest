@@ -1,3 +1,4 @@
+import { ClientSubmissionSummary } from './ClientSubmissionSummary';
 import { ClientResumeDownloadButton } from './ClientResumeDownloadButton';
 import { CandidateEmploymentSummary } from './CandidateEmploymentSummary';
 import React, { useEffect, useRef, useState } from 'react';
@@ -1224,6 +1225,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
             {[submission.candidates?.current_title, submission.candidates?.location].filter(Boolean).join(' · ')}
           </p>
           <ClientResumeDownloadButton submissionId={submission.id} clientOrgId={clientOrgId} />
+          {clientOrgId && <ClientSubmissionSummary submission={submission} clientOrgId={clientOrgId} />}
         </section>
       )}
       {!isLoading && !submission ? (
@@ -1236,7 +1238,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
         </div>
       ) : (
         <div className="space-y-5">
-          <CandidateEmploymentSummary candidate={submission.candidates} />
+          {!isClient && <CandidateEmploymentSummary candidate={submission.candidates} />}
           {submission.rejection_reason && <p className="text-[13px] text-[var(--status-danger)]">{submission.rejection_reason}</p>}
           {isHq &&
             ['closed', 'filled', 'on_hold'].includes(String(submission.requirements?.status)) &&

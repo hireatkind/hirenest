@@ -153,15 +153,20 @@ export async function createCandidateRpc(params: {
 // roll back the candidate and employment details.
 export async function createBulkCandidateRpc(
   params: Parameters<typeof createCandidateRpc>[0],
-  relevantExperienceYears?: number,
+  fteDetails?: {
+    relevant_experience_years: number;
+    preferred_location: string | null;
+    notice_period_days: number | null;
+  },
 ): Promise<CreateCandidateResult> {
   const { p_employment, ...candidate } = params;
   const input = { p_candidate: candidate, p_employment: p_employment ?? {} };
-  const { data, error } = relevantExperienceYears === undefined
+  const { data, error } = !fteDetails
     ? await supabase.rpc('create_candidate_for_bulk', input)
     : await supabase.rpc('create_fte_candidate_with_relevant_experience', {
         ...input,
-        p_relevant_experience_years: relevantExperienceYears,
+        p_candidate: { ...candidate, preferred_location: fteDetails.preferred_location, notice_period_days: fteDetails.notice_period_days },
+        p_relevant_experience_years: fteDetails.relevant_experience_years,
       });
   if (error) throw error;
   return data as CreateCandidateResult;

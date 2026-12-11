@@ -7,6 +7,7 @@ import type {
   CandidateMatch,
   CandidateSource,
   Requirement,
+  SharedFteEmployment,
   Submission,
   SubmissionAssessment,
   SubmissionClarification,
@@ -21,7 +22,7 @@ const DEFAULT_PAGE_SIZE = 25;
 const INTERNAL_SUBMISSION_FIELDS =
   '*, candidates:candidate_id(*, candidate_employment(*), source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)), requirements:requirement_id(*, organizations:client_org_id(id, name)), organizations:vendor_org_id(id, name)';
 const CLIENT_SUBMISSION_FIELDS =
-  'id, requirement_id, candidate_id, stage, stage_changed_at, shared_with_client_at, is_valid, created_at, updated_at, validation_state, rejected_at, rejection_reason, candidates:candidate_id(id, full_name, current_title, location, total_experience_years, relevant_experience_years:parsed_data->relevant_experience_years, skills, summary, candidate_employment(*)), requirements:requirement_id!inner(id, title, description, skills, min_experience, max_experience, client_org_id, currency, vendor_visible_budget, status, location, work_mode, employment_type, organizations:client_org_id(id, name))';
+  'id, requirement_id, candidate_id, stage, stage_changed_at, shared_with_client_at, is_valid, created_at, updated_at, validation_state, rejected_at, rejection_reason, candidates:candidate_id(id, full_name, current_title, location, total_experience_years, relevant_experience_years:parsed_data->relevant_experience_years, preferred_location:parsed_data->>preferred_location, notice_period_days:parsed_data->notice_period_days, skills, summary), requirements:requirement_id!inner(id, title, description, skills, min_experience, max_experience, client_org_id, currency, vendor_visible_budget, status, location, work_mode, employment_type, organizations:client_org_id(id, name))';
 
 export async function fetchSubmissions(params: {
   page?: number;
@@ -105,6 +106,18 @@ export async function fetchClientSubmissionStageCounts(clientOrgId: string, requ
     }
     if (data.length < pageSize) return { total, counts };
   }
+}
+
+export async function fetchSharedFteEmployment(submissionId: string, clientOrgId: string): Promise<SharedFteEmployment | null> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (!data.session) throw new Error('Sign in to view the shared profile.');
+  const params = new URLSearchParams({ clientOrgId });
+  const response = await fetch(`/api/client/submissions/${encodeURIComponent(submissionId)}/fte-employment?${params}`, {
+    headers: { Authorization: `Bearer ${data.session.access_token}` },
+  });
+  if (!response.ok) throw new Error('Could not load the shared employment details.');
+  return response.json();
 }
 
 export async function fetchClientResumeDownload(submissionId: string, clientOrgId: string): Promise<string> {

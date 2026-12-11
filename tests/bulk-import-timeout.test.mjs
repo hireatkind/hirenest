@@ -46,12 +46,15 @@ test('bulk import defers only matching, retains validation and restores trigger 
  await assert.rejects(db.query('select public.recompute_next_candidate_match_for_import($1)',[rid]),/access denied/);
 
  const fteId='40000000-0000-0000-0000-000000000004';
- const candidate=JSON.stringify({id:fteId,name:'FTE candidate',p_total_experience_years:4});
- const createFte=years=>db.query("select public.create_fte_candidate_with_relevant_experience($1,'{\"employment_type\":\"FTE\"}',$2)",[candidate,years]);
+ const candidate={id:fteId,name:'FTE candidate',p_total_experience_years:4,preferred_location:' Pune ',notice_period_days:0};
+ const createFte=years=>db.query("select public.create_fte_candidate_with_relevant_experience($1,'{\"employment_type\":\"FTE\"}',$2)",[JSON.stringify(candidate),years]);
  await assert.rejects(createFte(5),/Relevant experience must be between/);
+ candidate.notice_period_days=3.5;
+ await assert.rejects(createFte(0),/whole number/);
+ candidate.notice_period_days=0;
  await createFte(0);
  const { rows }=await db.query('select parsed_data from public.candidates where id=$1',[fteId]);
- assert.deepEqual(rows[0].parsed_data,{preserved:true,relevant_experience_years:0});
+ assert.deepEqual(rows[0].parsed_data,{preserved:true,relevant_experience_years:0,preferred_location:"Pune",notice_period_days:0});
  assert.equal((await db.query('select count(*)::int as n from public.match_calls where candidate_id=$1',[fteId])).rows[0].n,0);
  } finally {await db.close();}
 });

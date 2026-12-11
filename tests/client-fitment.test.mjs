@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { computeFineTunedCandidateMatch } from '../src/lib/matchingEngine.ts';
 
-test('shared fitment and resume are scoped to the selected client submission', async () => {
+test('shared fitment, resume and FTE employment are scoped to the selected client submission', async () => {
   process.env.SKIP_SERVER_START = '1';
   process.env.VITE_SUPABASE_URL = 'https://supabase.test.invalid';
   process.env.VITE_SUPABASE_ANON_KEY = 'test-key';
@@ -41,6 +41,13 @@ test('shared fitment and resume are scoped to the selected client submission', a
         assert.equal(url.searchParams.get('id'), 'eq.submission');
         assert.equal(url.searchParams.get('requirements.client_org_id'), 'eq.mapout');
         return Response.json(shared ? submission : { ...submission, shared_with_client_at: null });
+      case '/rest/v1/candidate_employment':
+        assert.equal(url.searchParams.get('candidate_id'), 'eq.candidate');
+        assert.equal(url.searchParams.get('employment_type'), 'eq.FTE');
+        assert.equal(bearer, 'test-service-key', 'only the approved client flow uses the service reader');
+        assert.equal(url.searchParams.get('select'), 'current_company,current_ctc,expected_ctc,currency,notice_period,last_working_day');
+        return Response.json({ current_company: 'Previous Company', current_ctc: 17, expected_ctc: 25,
+          currency: 'INR', notice_period: 'serving', last_working_day: '2026-12-31' });
       case '/rest/v1/candidate_matches':
         exactQueries++;
         assert.equal(url.searchParams.get('requirement_id'), 'eq.req');
@@ -88,6 +95,17 @@ test('shared fitment and resume are scoped to the selected client submission', a
     assert.equal(exactQueries, 2);
 
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key';
+    const employment = (org = 'mapout') => fetch(base.replace('/fitment', '/fte-employment') + `?clientOrgId=${org}`, {
+      headers: { Authorization: 'Bearer client' },
+    });
+    assert.equal((await employment()).status, 404, 'unshared submission cannot expose employment details');
+    assert.equal((await employment('other-client')).status, 403);
+    shared = true;
+    const details = await employment();
+    assert.equal(details.status, 200);
+    assert.deepEqual(await details.json(), { current_company: 'Previous Company', current_ctc: 17, expected_ctc: 25,
+      currency: 'INR', notice_period: 'serving', last_working_day: '2026-12-31' });
+    shared = false;
     const resume = (identity, org = 'mapout') => fetch(base.replace('/fitment', '/resume') + `?clientOrgId=${org}`, {
       headers: { Authorization: `Bearer ${identity}` },
     });

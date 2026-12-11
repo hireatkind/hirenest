@@ -191,9 +191,14 @@ export interface CandidateEmployment {
   currency: string; rate_period: string | null;
 }
 
+export type SharedFteEmployment = Pick<CandidateEmployment,
+  'current_company' | 'current_ctc' | 'expected_ctc' | 'currency' | 'notice_period' | 'last_working_day'>;
+
 export interface Candidate {
   candidate_employment?: CandidateEmployment | CandidateEmployment[] | null;
   relevant_experience_years?: number | null;
+  preferred_location?: string | null;
+  notice_period_days?: number | null;
   id: string;
   user_id: string | null;
   full_name: string;

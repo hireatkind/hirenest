@@ -60,6 +60,8 @@ interface BulkCandidateItem {
   location: string;
   total_experience_years: number | null;
   relevantExperience: string;
+  preferredLocation: string;
+  noticePeriodDays: string;
   skills: string[];
   summary: string;
   status: 'parsing' | 'ready' | 'creating' | 'created' | 'duplicate' | 'error';
@@ -71,12 +73,39 @@ interface BulkCandidateItem {
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
+function fteIntakeDetails(total: number, relevant: string, preferredLocation: string, noticePeriodDays: string) {
+  const relevant_experience_years = validateFteExperience(total, relevant);
+  const days = noticePeriodDays.trim() === '' ? null : Number(noticePeriodDays);
+  if (days !== null && (!Number.isSafeInteger(days) || days < 0)) {
+    throw new Error('Enter a nonnegative whole number for notice period days.');
+  }
+  return {
+    relevant_experience_years,
+    preferred_location: preferredLocation.trim() || null,
+    notice_period_days: days,
+  };
+}
+
+function FteIntakeFields({ preferredLocation, noticePeriodDays, setPreferredLocation, setNoticePeriodDays }: {
+  preferredLocation: string;
+  noticePeriodDays: string;
+  setPreferredLocation: (value: string) => void;
+  setNoticePeriodDays: (value: string) => void;
+}) {
+  return <div className="grid gap-3 sm:grid-cols-2">
+    <Input label="Preferred location (optional)" value={preferredLocation}
+      onChange={(event) => setPreferredLocation(event.target.value)} />
+    <Input label="Notice period in days (optional)" type="number" min={0} step={1}
+      value={noticePeriodDays} onChange={(event) => setNoticePeriodDays(event.target.value)} />
+  </div>;
+}
+
 function validateBulkItem(item: BulkCandidateItem): Record<string, string> {
   const errors: Record<string, string> = {};
   try { validateCandidateEmployment(item.employment); } catch (error) { errors.employment = error instanceof Error ? error.message : String(error); }
   if (item.employment.employment_type === 'FTE') {
     try {
-      validateFteExperience(item.total_experience_years ?? NaN, item.relevantExperience);
+      fteIntakeDetails(item.total_experience_years ?? NaN, item.relevantExperience, item.preferredLocation, item.noticePeriodDays);
     } catch (error) {
       errors.experience = error instanceof Error ? error.message : String(error);
     }
@@ -127,6 +156,8 @@ export const CandidateFormModal: React.FC<{
   // Single candidate state
   const [skills, setSkills] = useState<string[]>([]);
   const [relevantExperience, setRelevantExperience] = useState('');
+  const [preferredLocation, setPreferredLocation] = useState('');
+  const [noticePeriodDays, setNoticePeriodDays] = useState('');
   const [experienceError, setExperienceError] = useState<string | null>(null);
   const [skillsError, setSkillsError] = useState<string | null>(null);
   const [contactError, setContactError] = useState<string | null>(null);
@@ -178,6 +209,8 @@ export const CandidateFormModal: React.FC<{
       setFileError(null);
       setSkillsError(null);
       setRelevantExperience('');
+      setPreferredLocation('');
+      setNoticePeriodDays('');
       setExperienceError(null);
       setContactError(null);
       setSelectedVendorOrgId('');
@@ -290,6 +323,8 @@ export const CandidateFormModal: React.FC<{
       location: 'Hyderabad, India',
       total_experience_years: null,
       relevantExperience: '',
+      preferredLocation: '',
+      noticePeriodDays: '',
       skills: [],
       summary: '',
       status: 'parsing',
@@ -393,7 +428,7 @@ export const CandidateFormModal: React.FC<{
 
       try {
         const omitContact = item.employment.employment_type !== 'FTE';
-        const relevantYears = omitContact ? undefined : validateFteExperience(item.total_experience_years ?? NaN, item.relevantExperience);
+        const fteDetails = omitContact ? undefined : fteIntakeDetails(item.total_experience_years ?? NaN, item.relevantExperience, item.preferredLocation, item.noticePeriodDays);
         const createParams = {
           p_employment: candidateEmploymentPayload(item.employment),
           p_full_name: item.full_name.trim() || 'Candidate',
@@ -412,12 +447,12 @@ export const CandidateFormModal: React.FC<{
         // resolves to the existing candidate if the first call committed.
         let result: Awaited<ReturnType<typeof createBulkCandidateRpc>>;
         try {
-          result = await createBulkCandidateRpc(createParams, relevantYears);
+          result = await createBulkCandidateRpc(createParams, fteDetails);
         } catch (error) {
           const message = mapSupabaseError(error);
           const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
           if (code !== '57014' && !/statement timeout|57014|504 Gateway Timeout/i.test(message)) throw error;
-          result = await createBulkCandidateRpc(createParams, relevantYears);
+          result = await createBulkCandidateRpc(createParams, fteDetails);
         }
 
         if (result.status === 'duplicate') {
@@ -538,10 +573,10 @@ export const CandidateFormModal: React.FC<{
     }
     setContactError(null);
     setExperienceError(null);
-    let relevantYears: number | undefined;
+    let fteDetails: ReturnType<typeof fteIntakeDetails> | undefined;
     if (employment.employment_type === 'FTE') {
       try {
-        relevantYears = validateFteExperience(values.total_experience_years, relevantExperience);
+        fteDetails = fteIntakeDetails(values.total_experience_years, relevantExperience, preferredLocation, noticePeriodDays);
       } catch (error) {
         setExperienceError(mapSupabaseError(error));
         return;
@@ -567,7 +602,7 @@ export const CandidateFormModal: React.FC<{
         p_skills: skills,
         p_summary: values.summary || null,
         p_resume_hash: resumeHash || null,
-      }, relevantYears);
+      }, fteDetails);
 
       if (result.status === 'duplicate') {
         setDupMatchType(result.match_type || 'record match');
@@ -596,7 +631,7 @@ export const CandidateFormModal: React.FC<{
           parsed_data: {
             open_to_contract: openToContract,
             domain_category: domainCategory,
-            ...(relevantYears !== undefined ? { relevant_experience_years: relevantYears } : {}),
+            ...fteDetails,
           },
         }).catch(() => undefined);
       }
@@ -833,7 +868,7 @@ export const CandidateFormModal: React.FC<{
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
-                label="Location"
+                label="Current location"
                 placeholder="e.g. Hyderabad, India"
                 {...register('location')}
                 error={errors.location?.message}
@@ -849,15 +884,20 @@ export const CandidateFormModal: React.FC<{
             </div>
 
             {employment.employment_type === 'FTE' && (
-              <Input
-                label="Relevant experience (years)"
-                type="number"
-                min={0}
-                step="any"
-                value={relevantExperience}
-                onChange={(event) => { setRelevantExperience(event.target.value); setExperienceError(null); }}
-                error={experienceError ?? undefined}
-              />
+              <>
+                <Input
+                  label="Relevant experience (years)"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={relevantExperience}
+                  onChange={(event) => { setRelevantExperience(event.target.value); setExperienceError(null); }}
+                  error={experienceError ?? undefined}
+                />
+                <FteIntakeFields preferredLocation={preferredLocation} noticePeriodDays={noticePeriodDays}
+                  setPreferredLocation={setPreferredLocation}
+                  setNoticePeriodDays={(value) => { setNoticePeriodDays(value); setExperienceError(null); }} />
+              </>
             )}
 
             <SkillsChipInput
@@ -1102,7 +1142,7 @@ export const CandidateFormModal: React.FC<{
                           }
                         />
                         <Input
-                          label="Location"
+                          label="Current location"
                           value={item.location}
                           onChange={(e) =>
                             updateBulkItemField(item.id, 'location', e.target.value)
@@ -1125,15 +1165,20 @@ export const CandidateFormModal: React.FC<{
                       </div>
 
                       {item.employment.employment_type === 'FTE' && (
-                        <Input
-                          label="Relevant experience (years)"
-                          type="number"
-                          min={0}
-                          step="any"
-                          value={item.relevantExperience}
-                          error={item.fieldErrors?.experience}
-                          onChange={(event) => updateBulkItemField(item.id, 'relevantExperience', event.target.value)}
-                        />
+                        <fieldset className="space-y-3" disabled={item.status === 'created' || item.status === 'creating' || item.status === 'duplicate'}>
+                          <Input
+                            label="Relevant experience (years)"
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={item.relevantExperience}
+                            error={item.fieldErrors?.experience}
+                            onChange={(event) => updateBulkItemField(item.id, 'relevantExperience', event.target.value)}
+                          />
+                          <FteIntakeFields preferredLocation={item.preferredLocation} noticePeriodDays={item.noticePeriodDays}
+                            setPreferredLocation={(value) => updateBulkItemField(item.id, 'preferredLocation', value)}
+                            setNoticePeriodDays={(value) => updateBulkItemField(item.id, 'noticePeriodDays', value)} />
+                        </fieldset>
                       )}
 
                       <fieldset disabled={item.status === 'created' || item.status === 'creating' || item.status === 'duplicate'}><OnboardingFields value={item.employment} onChange={(next) => updateBulkItemField(item.id, 'employment', next)} kind="candidate" employmentOnly /></fieldset>
