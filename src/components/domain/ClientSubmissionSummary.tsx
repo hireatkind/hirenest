@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { fetchSharedFteEmployment } from '../../api/submissions';
+import { fetchSharedProfileDetails } from '../../api/submissions';
 import { formatLocalDate } from '../../lib/format';
 import { NOTICE_OPTIONS } from '../../lib/onboarding';
 import type { Submission } from '../../types/db';
@@ -10,10 +10,17 @@ export function ClientSubmissionSummary({ submission, clientOrgId }: {
   clientOrgId: string;
 }) {
   const candidate = submission.candidates;
-  const { data: employment, isPending, isError } = useQuery({
-    queryKey: ['shared-fte-employment', clientOrgId, submission.id],
-    queryFn: () => fetchSharedFteEmployment(submission.id, clientOrgId),
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['shared-profile-details', clientOrgId, submission.id],
+    queryFn: () => fetchSharedProfileDetails(submission.id, clientOrgId),
   });
+
+  const { employment, contacts } = data ?? {};
+  const engagement = submission.requirements?.employment_type;
+  const shareContacts = engagement === 'full_time' || engagement === 'contract_to_hire';
+  const contactRows = shareContacts
+    ? [['Mobile', contacts?.phone], ['Email', contacts?.email], ['Address', contacts?.address]] as const
+    : [];
 
   const currencyAmount = (amount: number | null | undefined) =>
     amount != null && employment ? `${employment.currency} ${amount.toLocaleString('en-IN')}` : null;
@@ -24,8 +31,7 @@ export function ClientSubmissionSummary({ submission, clientOrgId }: {
     ['Profile submission date', formatLocalDate(submission.shared_with_client_at)],
     ['Position', submission.requirements?.title],
     ['Candidate name', candidate?.full_name],
-    ['Mobile', 'Managed by HireNest'],
-    ['Email', 'Managed by HireNest'],
+    ...contactRows,
     ['Current / last company', employment?.current_company],
     ['Total experience (years)', candidate?.total_experience_years],
     ['Relevant experience (years)', candidate?.relevant_experience_years],
@@ -39,8 +45,8 @@ export function ClientSubmissionSummary({ submission, clientOrgId }: {
 
   return <section aria-label="Submitted profile" className="rounded-lg border border-[var(--border)] p-4">
     <h3 className="mb-3 text-sm font-semibold">Submitted profile</h3>
-    {isPending && <p className="mb-3 text-xs text-[var(--text-secondary)]">Loading employment details…</p>}
-    {isError && <p className="mb-3 text-xs text-[var(--text-secondary)]">Employment details could not be loaded.</p>}
+    {isPending && <p className="mb-3 text-xs text-[var(--text-secondary)]">Loading shared profile details…</p>}
+    {isError && <p className="mb-3 text-xs text-[var(--text-secondary)]">Shared profile details could not be loaded.</p>}
     <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
       {details.map(([label, value]) => <div key={label} className="min-w-0">
         <dt className="text-xs text-[var(--text-secondary)]">{label}</dt>

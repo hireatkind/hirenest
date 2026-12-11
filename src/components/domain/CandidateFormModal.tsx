@@ -38,6 +38,7 @@ const candidateSchema = z.object({
   email: z.string().email('Valid email is required').or(z.literal('')),
   phone: z.string().min(6, 'Phone number is required').or(z.literal('')),
   linkedin_url: z.string().optional(),
+  address: z.string().optional(),
   current_title: z.string().min(2, 'Current title is required'),
   location: z.string().min(2, 'Location is required'),
   total_experience_years: z.union([z.number(), z.string().trim().min(1, 'Enter total experience')])
@@ -57,6 +58,7 @@ interface BulkCandidateItem {
   email: string;
   phone: string;
   linkedin_url: string;
+  address: string;
   location: string;
   total_experience_years: number | null;
   relevantExperience: string;
@@ -144,6 +146,7 @@ export const CandidateFormModal: React.FC<{
   const [engagementType, setEngagementType] = useState<EmploymentType>(defaultEmploymentType);
   const [employment, setEmployment] = useState<OnboardingDetails>({ ...emptyOnboarding });
   const contactPolicy = getContractContactPolicy(engagementType);
+  const omitContact = engagementType === 'contract';
 
   // Vendor mapping (admin only)
   const [selectedVendorOrgId, setSelectedVendorOrgId] = useState<string>('');
@@ -194,6 +197,7 @@ export const CandidateFormModal: React.FC<{
       email: defaultEmail,
       phone: '',
       linkedin_url: '',
+      address: '',
       current_title: '',
       location: '',
       summary: '',
@@ -256,7 +260,7 @@ export const CandidateFormModal: React.FC<{
       });
       setValue('summary', parsed.summary, { shouldValidate: true, shouldDirty: true });
 
-      if (!contactPolicy.hideAndOmitContactFieldsByDefault) {
+      if (!omitContact) {
         if (parsed.email) {
           setValue('email', parsed.email, { shouldValidate: true, shouldDirty: true });
         }
@@ -320,6 +324,7 @@ export const CandidateFormModal: React.FC<{
       email: '',
       phone: '',
       linkedin_url: '',
+      address: '',
       location: 'Hyderabad, India',
       total_experience_years: null,
       relevantExperience: '',
@@ -427,13 +432,16 @@ export const CandidateFormModal: React.FC<{
       );
 
       try {
-        const omitContact = item.employment.employment_type !== 'FTE';
-        const fteDetails = omitContact ? undefined : fteIntakeDetails(item.total_experience_years ?? NaN, item.relevantExperience, item.preferredLocation, item.noticePeriodDays);
+        const omitBulkContact = item.employment.employment_type === 'C2C';
+        const address = omitBulkContact ? undefined : item.address.trim() || undefined;
+        const fteDetails = item.employment.employment_type === 'FTE'
+          ? fteIntakeDetails(item.total_experience_years ?? NaN, item.relevantExperience, item.preferredLocation, item.noticePeriodDays)
+          : undefined;
         const createParams = {
           p_employment: candidateEmploymentPayload(item.employment),
           p_full_name: item.full_name.trim() || 'Candidate',
-          p_email: omitContact ? null : item.email.trim() || null,
-          p_phone: omitContact ? null : item.phone.trim() || null,
+          p_email: omitBulkContact ? null : item.email.trim() || null,
+          p_phone: omitBulkContact ? null : item.phone.trim() || null,
           p_linkedin_url: item.linkedin_url.trim() || null,
           p_current_title: item.current_title.trim() || 'Software Engineer',
           p_location: item.location.trim() || 'Hyderabad, India',
@@ -447,12 +455,12 @@ export const CandidateFormModal: React.FC<{
         // resolves to the existing candidate if the first call committed.
         let result: Awaited<ReturnType<typeof createBulkCandidateRpc>>;
         try {
-          result = await createBulkCandidateRpc(createParams, fteDetails);
+          result = await createBulkCandidateRpc(createParams, fteDetails, address);
         } catch (error) {
           const message = mapSupabaseError(error);
           const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
           if (code !== '57014' && !/statement timeout|57014|504 Gateway Timeout/i.test(message)) throw error;
-          result = await createBulkCandidateRpc(createParams, fteDetails);
+          result = await createBulkCandidateRpc(createParams, fteDetails, address);
         }
 
         if (result.status === 'duplicate') {
@@ -562,7 +570,6 @@ export const CandidateFormModal: React.FC<{
     }
     setSkillsError(null);
 
-    const omitContact = contactPolicy.hideAndOmitContactFieldsByDefault;
     if (contactPolicy.requireCandidateEmailAndPhone && !omitContact) {
       if (!values.email.trim() || !values.phone.trim()) {
         setContactError(
@@ -602,7 +609,7 @@ export const CandidateFormModal: React.FC<{
         p_skills: skills,
         p_summary: values.summary || null,
         p_resume_hash: resumeHash || null,
-      }, fteDetails);
+      }, fteDetails, omitContact ? undefined : values.address?.trim() || undefined);
 
       if (result.status === 'duplicate') {
         setDupMatchType(result.match_type || 'record match');
@@ -827,7 +834,9 @@ export const CandidateFormModal: React.FC<{
               setEngagementType(next.employment_type === 'C2C' ? 'contract' : next.employment_type === 'C2H' ? 'contract_to_hire' : 'full_time');
               setContactError(null);
             }} kind="candidate" employmentOnly />
-            <p className="text-[12px] text-[var(--text-secondary)]">{contactPolicy.policyExplanation}</p>
+            <p className="text-[12px] text-[var(--text-secondary)]">{engagementType === 'contract_to_hire'
+                ? 'C2H contact details can be shared with the client after submission.'
+                : contactPolicy.policyExplanation}</p>
 
             {contactError && (
               <div className="rounded-[6px] border border-red-500/40 bg-red-500/10 px-3 py-2 text-[12px] text-[var(--status-danger)]">
@@ -835,10 +844,10 @@ export const CandidateFormModal: React.FC<{
               </div>
             )}
 
-            {contactPolicy.hideAndOmitContactFieldsByDefault && !isSelfOnboarding ? (
+            {omitContact && !isSelfOnboarding ? (
               <div className="grid grid-cols-1 gap-3">
                 <Input
-                  label="LinkedIn URL (Direct candidate email & phone omitted per C2C/C2H policy)"
+                  label="LinkedIn URL (Direct candidate email & phone omitted per C2C policy)"
                   placeholder="https://linkedin.com/in/..."
                   {...register('linkedin_url')}
                 />
@@ -866,6 +875,7 @@ export const CandidateFormModal: React.FC<{
               </div>
             )}
 
+            {!omitContact && <Input label="Address (optional)" autoComplete="street-address" {...register('address')} />}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
                 label="Current location"
@@ -1182,10 +1192,10 @@ export const CandidateFormModal: React.FC<{
                       )}
 
                       <fieldset disabled={item.status === 'created' || item.status === 'creating' || item.status === 'duplicate'}><OnboardingFields value={item.employment} onChange={(next) => updateBulkItemField(item.id, 'employment', next)} kind="candidate" employmentOnly /></fieldset>
-                      {item.employment.employment_type !== 'FTE' ? (
+                      {item.employment.employment_type === 'C2C' ? (
                         <div className="grid grid-cols-1 gap-2">
                           <Input
-                            label="Skills (comma-separated) · Email & Phone omitted per C2C/C2H policy"
+                            label="Skills (comma-separated) · Email & Phone omitted per C2C policy"
                             value={item.skills.join(', ')}
                             onChange={(e) =>
                               updateBulkItemField(
@@ -1222,6 +1232,8 @@ export const CandidateFormModal: React.FC<{
                               updateBulkItemField(item.id, 'phone', e.target.value)
                             }
                           />
+                          <Input label="Address (optional)" value={item.address}
+                            onChange={(event) => updateBulkItemField(item.id, 'address', event.target.value)} />
                           <Input
                             label="Skills (comma-separated)"
                             value={item.skills.join(', ')}

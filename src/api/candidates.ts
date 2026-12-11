@@ -158,15 +158,16 @@ export async function createBulkCandidateRpc(
     preferred_location: string | null;
     notice_period_days: number | null;
   },
+  address?: string,
 ): Promise<CreateCandidateResult> {
   const { p_employment, ...candidate } = params;
   const input = { p_candidate: candidate, p_employment: p_employment ?? {} };
-  const { data, error } = !fteDetails
+  const { data, error } = !fteDetails && !address
     ? await supabase.rpc('create_candidate_for_bulk', input)
-    : await supabase.rpc('create_fte_candidate_with_relevant_experience', {
+    : await supabase.rpc('create_candidate_with_intake_details', {
         ...input,
-        p_candidate: { ...candidate, preferred_location: fteDetails.preferred_location, notice_period_days: fteDetails.notice_period_days },
-        p_relevant_experience_years: fteDetails.relevant_experience_years,
+        p_candidate: { ...candidate, address, preferred_location: fteDetails?.preferred_location, notice_period_days: fteDetails?.notice_period_days },
+        p_relevant_experience_years: fteDetails?.relevant_experience_years ?? null,
       });
   if (error) throw error;
   return data as CreateCandidateResult;

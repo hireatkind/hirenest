@@ -1276,9 +1276,6 @@ export const ClientCandidatesReviewPage: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-tertiary)]">
-                  <span>Contact details are managed by HireNest</span>
-                </div>
               </div>
             ))}
           </div>

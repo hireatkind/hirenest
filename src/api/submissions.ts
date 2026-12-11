@@ -108,15 +108,18 @@ export async function fetchClientSubmissionStageCounts(clientOrgId: string, requ
   }
 }
 
-export async function fetchSharedFteEmployment(submissionId: string, clientOrgId: string): Promise<SharedFteEmployment | null> {
+export async function fetchSharedProfileDetails(submissionId: string, clientOrgId: string): Promise<{
+  employment: SharedFteEmployment | null;
+  contacts: { phone: string | null; email: string | null; address: string | null } | null;
+}> {
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
   if (!data.session) throw new Error('Sign in to view the shared profile.');
   const params = new URLSearchParams({ clientOrgId });
-  const response = await fetch(`/api/client/submissions/${encodeURIComponent(submissionId)}/fte-employment?${params}`, {
+  const response = await fetch(`/api/client/submissions/${encodeURIComponent(submissionId)}/profile-details?${params}`, {
     headers: { Authorization: `Bearer ${data.session.access_token}` },
   });
-  if (!response.ok) throw new Error('Could not load the shared employment details.');
+  if (!response.ok) throw new Error('Could not load the shared profile details.');
   return response.json();
 }
 

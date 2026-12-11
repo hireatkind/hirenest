@@ -26,6 +26,8 @@ test('shared fitment, resume and FTE employment are scoped to the selected clien
   let signed = 0;
   let revoked = false;
   let documents = [];
+  let contactReads = 0;
+  const contacts = { phone: '+91 0000000000', email: 'candidate@example.test', address: '123 Test Street' };
   let auditEvents = 0;
   globalThis.setInterval = (...args) => realInterval(...args).unref();
   globalThis.fetch = (input, init) => {
@@ -49,6 +51,11 @@ test('shared fitment, resume and FTE employment are scoped to the selected clien
         assert.equal(url.searchParams.get('select'), 'current_company,current_ctc,expected_ctc,currency,notice_period,last_working_day');
         return Response.json({ current_company: 'Previous Company', current_ctc: 17, expected_ctc: 25,
           currency: 'INR', notice_period: 'serving', last_working_day: '2026-12-31' });
+      case '/rest/v1/candidate_contacts':
+        contactReads++;
+        assert.equal(url.searchParams.get('candidate_id'), 'eq.candidate');
+        assert.equal(url.searchParams.get('select'), 'phone,email,address');
+        return Response.json(contacts);
       case '/rest/v1/candidate_matches':
         exactQueries++;
         assert.equal(url.searchParams.get('requirement_id'), 'eq.req');
@@ -101,16 +108,25 @@ test('shared fitment, resume and FTE employment are scoped to the selected clien
     assert.equal(exactQueries, 2);
 
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key';
-    const employment = (org = 'mapout') => fetch(base.replace('/fitment', '/fte-employment') + `?clientOrgId=${org}`, {
+    const profileDetails = (org = 'mapout') => fetch(base.replace('/fitment', '/profile-details') + `?clientOrgId=${org}`, {
       headers: { Authorization: 'Bearer client' },
     });
-    assert.equal((await employment()).status, 404, 'unshared submission cannot expose employment details');
-    assert.equal((await employment('other-client')).status, 403);
+    assert.equal((await profileDetails()).status, 404, 'unshared submission cannot expose employment details');
+    assert.equal((await profileDetails('other-client')).status, 403);
     shared = true;
-    const details = await employment();
+    const details = await profileDetails();
     assert.equal(details.status, 200);
-    assert.deepEqual(await details.json(), { current_company: 'Previous Company', current_ctc: 17, expected_ctc: 25,
-      currency: 'INR', notice_period: 'serving', last_working_day: '2026-12-31' });
+    assert.deepEqual(await details.json(), { contacts, employment: { current_company: 'Previous Company',
+      current_ctc: 17, expected_ctc: 25, currency: 'INR', notice_period: 'serving', last_working_day: '2026-12-31' } });
+    requirement.employment_type = 'contract_to_hire';
+    assert.deepEqual((await (await profileDetails()).json()).contacts, contacts);
+    requirement.employment_type = 'contract';
+    assert.equal((await (await profileDetails()).json()).contacts, null);
+    requirement.employment_type = 'full_time';
+    revoked = true;
+    assert.equal((await (await profileDetails()).json()).contacts, null);
+    assert.equal(contactReads, 2);
+    revoked = false;
     shared = false;
     const resume = (identity, org = 'mapout', preview = false) => fetch(base.replace('/fitment', '/resume') + `?clientOrgId=${org}&preview=${preview}`, {
       headers: { Authorization: `Bearer ${identity}` },

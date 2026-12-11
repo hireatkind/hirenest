@@ -9,6 +9,7 @@ test('bulk import defers only matching, retains validation and restores trigger 
  create schema auth; create schema private;
  create function auth.uid() returns uuid language sql as $$select nullif(current_setting('test.user',true),'')::uuid$$;
  create table public.candidates(id uuid primary key, full_name text, parsed_data jsonb default '{"preserved":true}');
+ create table public.candidate_contacts(candidate_id uuid primary key);
  create table public.requirements(id uuid primary key,status text,created_at timestamptz);
  create table public.candidate_matches(candidate_id uuid,requirement_id uuid);
  create table public.match_calls(candidate_id uuid);
@@ -20,6 +21,7 @@ test('bulk import defers only matching, retains validation and restores trigger 
  create function public.create_candidate_with_employment(c jsonb,e jsonb) returns jsonb language plpgsql as $$begin
  if c->>'name'='invalid' then raise exception 'Validation failed';end if;
  insert into public.candidates(id,full_name) values((c->>'id')::uuid,c->>'name');
+ insert into public.candidate_contacts(candidate_id) values((c->>'id')::uuid);
  return jsonb_build_object('status','created','candidate_id',c->>'id');end$$;`);
  await db.exec(`create function public.trg_fn_recompute_matches_on_candidate() returns trigger language plpgsql as $$begin perform private.recompute_for_candidate(new.id);return null;end$$;
  create trigger trg_recompute_matches_on_candidate after insert or update of full_name, parsed_data on public.candidates for each row execute function public.trg_fn_recompute_matches_on_candidate();`);
@@ -47,7 +49,7 @@ test('bulk import defers only matching, retains validation and restores trigger 
 
  const fteId='40000000-0000-0000-0000-000000000004';
  const candidate={id:fteId,name:'FTE candidate',p_total_experience_years:4,preferred_location:' Pune ',notice_period_days:0};
- const createFte=years=>db.query("select public.create_fte_candidate_with_relevant_experience($1,'{\"employment_type\":\"FTE\"}',$2)",[JSON.stringify(candidate),years]);
+ const createFte=years=>db.query("select public.create_candidate_with_intake_details($1,'{\"employment_type\":\"FTE\"}',$2)",[JSON.stringify(candidate),years]);
  await assert.rejects(createFte(5),/Relevant experience must be between/);
  candidate.notice_period_days=3.5;
  await assert.rejects(createFte(0),/whole number/);
@@ -56,5 +58,11 @@ test('bulk import defers only matching, retains validation and restores trigger 
  const { rows }=await db.query('select parsed_data from public.candidates where id=$1',[fteId]);
  assert.deepEqual(rows[0].parsed_data,{preserved:true,relevant_experience_years:0,preferred_location:"Pune",notice_period_days:0});
  assert.equal((await db.query('select count(*)::int as n from public.match_calls where candidate_id=$1',[fteId])).rows[0].n,0);
- } finally {await db.close();}
+ const c2hId='50000000-0000-0000-0000-000000000005';
+ const addressed={id:c2hId,name:'Contract to hire candidate',address:' 123 Test Street '};
+ await assert.rejects(db.query("select public.create_candidate_with_intake_details($1,$2,null)",[addressed,{employment_type:'C2C'}]),/Choose FTE or C2H/);
+ await db.query("select public.create_candidate_with_intake_details($1,$2,null)",[addressed,{employment_type:'C2H'}]);
+ const addressResult=await db.query('select address from public.candidate_contacts where candidate_id=$1',[c2hId]);
+ assert.equal(addressResult.rows[0].address,'123 Test Street');
+  } finally {await db.close();}
 });

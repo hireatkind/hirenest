@@ -2759,7 +2759,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     }
   }
 
-  app.get('/api/client/submissions/:id/fte-employment', requireSharedClientSubmission, async (_req, res) => {
+  app.get('/api/client/submissions/:id/profile-details', requireSharedClientSubmission, async (_req, res) => {
     const { caller, submission, auth } = res.locals.sharedClientSubmission as {
       caller: SupabaseClient; submission: Submission; auth: PrivacyActor;
     };
@@ -2775,9 +2775,28 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
         .select('current_company, current_ctc, expected_ctc, currency, notice_period, last_working_day')
         .eq('candidate_id', submission.candidate_id).eq('employment_type', 'FTE').maybeSingle();
       if (error) throw error;
-      res.json(data);
+      const engagement = submission.requirements?.employment_type;
+      let contacts = null;
+      if (engagement === 'full_time' || engagement === 'contract_to_hire') {
+        const privacy = getSupabaseAdmin();
+        if (!privacy) {
+          res.status(503).json({ error: 'Shared contact details are temporarily unavailable.' });
+          return;
+        }
+        const { data: consent, error: consentError } = await privacy.from('privacy_acknowledgements')
+          .select('action').eq('subject_ref', `cand_${submission.candidate_id}`)
+          .order('timestamp', { ascending: false }).limit(1).maybeSingle();
+        if (consentError) throw consentError;
+        if (consent?.action !== 'withdrawn') {
+          const { data: contactData, error: contactError } = await db.from('candidate_contacts')
+            .select('phone, email, address').eq('candidate_id', submission.candidate_id).maybeSingle();
+          if (contactError) throw contactError;
+          contacts = contactData;
+        }
+      }
+      res.json({ employment: data, contacts });
     } catch {
-      res.status(500).json({ error: 'Could not load shared employment details.' });
+      res.status(500).json({ error: 'Could not load shared profile details.' });
     }
   });
 
