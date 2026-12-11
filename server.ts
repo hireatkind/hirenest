@@ -5,7 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import zlib from 'zlib';
 import dotenv from 'dotenv';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { computeFineTunedCandidateMatch, decomposeCompoundSkills } from './src/lib/matchingEngine';
 import { isSubmissionApprovedForClientVisibility } from './src/lib/offerOnboarding';
 import { matchesVendorCapabilities } from './src/lib/vendorRequirementEligibility';
@@ -2717,8 +2717,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     res.status(decision.allowed ? 200 : 403).json(decision);
   });
 
-  // Exact shared-submission evidence. Admin preview uses the selected client scope.
-  app.get('/api/client/submissions/:id/fitment', async (req, res) => {
+  async function requireSharedClientSubmission(req: express.Request, res: express.Response, next: express.NextFunction) {
     res.set('Cache-Control', 'private, no-store');
     const auth = await authenticateStaffingCaller(req, { strict: true });
     if (!auth.ok) {
@@ -2749,10 +2748,71 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       const requirement = submission?.requirements;
       const candidate = submission?.candidates as Candidate | null;
       if (!submission || !requirement || !candidate || !isSubmissionApprovedForClientVisibility(submission, clientOrgId)) {
-        res.status(404).json({ error: 'Shared candidate scorecard not found.' });
+        res.status(404).json({ error: 'Shared candidate profile not found.' });
         return;
       }
 
+      res.locals.sharedClientSubmission = { caller, submission, auth, clientOrgId };
+      next();
+    } catch {
+      res.status(500).json({ error: 'Could not load the shared candidate profile.' });
+    }
+  }
+
+  app.get('/api/client/submissions/:id/resume', requireSharedClientSubmission, async (_req, res) => {
+    const { submission, auth, clientOrgId } = res.locals.sharedClientSubmission as {
+      submission: Submission; auth: PrivacyActor; clientOrgId: string;
+    };
+    const candidate = submission.candidates!;
+    const resumePath = candidate.resume_path;
+    const extension = resumePath?.match(/\.(pdf|docx?)$/i)?.[1]?.toLowerCase();
+    if (!resumePath || !extension || !resumePath.startsWith(`${candidate.id}/`) ||
+        resumePath.split('/').some(part => !part || part === '.' || part === '..')) {
+      res.status(404).json({ error: 'No approved resume is attached yet.' });
+      return;
+    }
+
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.status(503).json({ error: 'Resume downloads are temporarily unavailable.' });
+      return;
+    }
+    try {
+      const { data: consent, error: consentError } = await admin.from('privacy_acknowledgements')
+        .select('action').eq('subject_ref', `cand_${candidate.id}`)
+        .order('timestamp', { ascending: false }).limit(1).maybeSingle();
+      if (consentError) throw consentError;
+      if (consent?.action === 'withdrawn') {
+        res.status(403).json({ error: 'This resume is no longer available to download.' });
+        return;
+      }
+      const safeName = candidate.full_name.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 80);
+      const { data, error } = await admin.storage.from('resumes').createSignedUrl(
+        resumePath, 60, { download: `${safeName || 'Candidate'}-Resume.${extension}` },
+      );
+      if (error || !data?.signedUrl) {
+        res.status(404).json({ error: 'The approved resume file is unavailable.' });
+        return;
+      }
+      await appendPrivacyAuditEvent({
+        actorRef: auth.userId, actorRole: auth.role, tenantId: clientOrgId,
+        action: 'resume_accessed', resourceType: 'candidate_resume',
+        resourceRef: submission.id, purpose: 'Issued a temporary resume link for a shared candidate submission', outcome: 'allowed',
+      });
+      res.json({ url: data.signedUrl });
+    } catch {
+      res.status(500).json({ error: 'Could not prepare the resume download.' });
+    }
+  });
+
+  // Exact shared-submission evidence. Admin preview uses the selected client scope.
+  app.get('/api/client/submissions/:id/fitment', requireSharedClientSubmission, async (_req, res) => {
+    const { caller, submission } = res.locals.sharedClientSubmission as {
+      caller: SupabaseClient; submission: Submission;
+    };
+    const requirement = submission.requirements!;
+    const candidate = submission.candidates!;
+    try {
       const [storedMatch, assessment] = await Promise.all([
         caller.from('candidate_matches').select('id, override_score, calculated_at')
           .eq('requirement_id', submission.requirement_id).eq('candidate_id', submission.candidate_id).maybeSingle(),

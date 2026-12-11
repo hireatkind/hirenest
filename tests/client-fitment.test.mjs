@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { computeFineTunedCandidateMatch } from '../src/lib/matchingEngine.ts';
 
-test('client fitment is generated for the exact shared submission with HQ scores and safe metadata', async () => {
+test('shared fitment and resume are scoped to the selected client submission', async () => {
   process.env.SKIP_SERVER_START = '1';
   process.env.VITE_SUPABASE_URL = 'https://supabase.test.invalid';
   process.env.VITE_SUPABASE_ANON_KEY = 'test-key';
@@ -23,6 +23,9 @@ test('client fitment is generated for the exact shared submission with HQ scores
   let server;
   let shared = true;
   let exactQueries = 0;
+  let signed = 0;
+  let revoked = false;
+  let auditEvents = 0;
   globalThis.setInterval = (...args) => realInterval(...args).unref();
   globalThis.fetch = (input, init) => {
     const url = new URL(input);
@@ -46,6 +49,16 @@ test('client fitment is generated for the exact shared submission with HQ scores
       case '/rest/v1/submission_assessments':
         assert.doesNotMatch(url.searchParams.get('select'), /recruiter_notes|reviewed_by/);
         return Response.json({ recruiter_match_pct: 65 });
+      case '/rest/v1/privacy_acknowledgements':
+        return Response.json(revoked ? { action: 'withdrawn' } : null);
+      case '/rest/v1/privacy_audit_events':
+        auditEvents++;
+        assert.match(init.body, /resume_accessed/);
+        return Response.json(null);
+      case '/storage/v1/object/sign/resumes/candidate/approved.pdf':
+        signed++;
+        assert.equal(JSON.parse(init.body).expiresIn, 60);
+        return Response.json({ signedURL: '/object/sign/resumes/candidate/approved.pdf?token=test-token' });
       default:
         throw new Error(`Unexpected upstream path ${url.pathname}`);
     }
@@ -73,8 +86,37 @@ test('client fitment is generated for the exact shared submission with HQ scores
     shared = false;
     assert.equal((await load('client')).status, 404);
     assert.equal(exactQueries, 2);
+
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key';
+    const resume = (identity, org = 'mapout') => fetch(base.replace('/fitment', '/resume') + `?clientOrgId=${org}`, {
+      headers: { Authorization: `Bearer ${identity}` },
+    });
+    candidate.resume_path = 'candidate/approved.pdf';
+    assert.equal((await resume('client')).status, 404, 'unshared submission cannot sign its resume');
+    shared = true;
+    assert.equal((await resume('client', 'other-client')).status, 403);
+    candidate.resume_path = 'different-candidate/approved.pdf';
+    assert.equal((await resume('client')).status, 404);
+    candidate.resume_path = null;
+    const missing = await resume('hq');
+    assert.equal(missing.status, 404);
+    assert.match((await missing.json()).error, /No approved resume/);
+    candidate.resume_path = 'candidate/approved.pdf';
+    revoked = true;
+    assert.equal((await resume('client')).status, 403);
+    assert.equal(signed, 0);
+    revoked = false;
+    for (const identity of ['client', 'hq']) {
+      const response = await resume(identity);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.match((await response.json()).url, /download=Test-Candidate-Resume.pdf/);
+    }
+    assert.equal(signed, 2);
+    assert.equal(auditEvents, 2);
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     globalThis.fetch = originalFetch;
     globalThis.setInterval = realInterval;
   }

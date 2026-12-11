@@ -1,3 +1,4 @@
+import { ClientResumeDownloadButton } from './ClientResumeDownloadButton';
 import { CandidateEmploymentSummary } from './CandidateEmploymentSummary';
 import React, { useEffect, useRef, useState } from 'react';
 import { displayClientName } from '../../lib/clientIdentity';
@@ -1217,6 +1218,14 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       }
       widthClass="max-w-[780px]"
     >
+      {isClient && submission && (
+        <section className="mb-4 space-y-2">
+          <p className="text-sm text-[var(--text-secondary)]">
+            {[submission.candidates?.current_title, submission.candidates?.location].filter(Boolean).join(' · ')}
+          </p>
+          <ClientResumeDownloadButton submissionId={submission.id} clientOrgId={clientOrgId} />
+        </section>
+      )}
       {!isLoading && !submission ? (
         <p className="text-sm text-[var(--text-secondary)]">Submission unavailable.</p>
       ) : isLoading || !submission || !valRecord ? (
