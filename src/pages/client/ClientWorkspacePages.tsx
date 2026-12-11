@@ -36,6 +36,7 @@ import {
   RequirementStatusBadge,
   StageBadge,
 } from '../../components/domain/DomainBadges';
+import { ClientResumeDownloadButton } from '../../components/domain/ClientResumeDownloadButton';
 import { FitmentScoreCard } from '../../components/domain/FitmentScoreCard';
 import { RequirementFormModal } from '../../components/domain/RequirementFormModal';
 import { SubmissionDetailDrawer } from '../../components/domain/SubmissionDetailDrawer';
@@ -1186,9 +1187,11 @@ export const ClientCandidatesReviewPage: React.FC = () => {
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-3">
-                      <span className="text-[14px] font-medium text-[var(--text-primary)]">
+                      <button type="button" onClick={() => setDrawerSubId(sub.id)}
+                        aria-label={`View profile for ${sub.candidates?.full_name || 'candidate'}`}
+                        className="text-left text-[14px] font-medium text-[var(--accent)] hover:underline">
                         {sub.candidates?.full_name || 'Candidate'}
-                      </span>
+                      </button>
                       <StageBadge stage={sub.stage} />
                       <Badge tone="neutral">HireNest</Badge>
                       <AiScoreCell
@@ -1255,8 +1258,9 @@ export const ClientCandidatesReviewPage: React.FC = () => {
                         Schedule interview
                       </Button>
                     )}
+                    <ClientResumeDownloadButton submissionId={sub.id} clientOrgId={profile?.org_id} />
                     <Button size="sm" onClick={() => setDrawerSubId(sub.id)}>
-                      Review
+                      View profile
                     </Button>
                   </div>
                 </div>
@@ -1274,7 +1278,6 @@ export const ClientCandidatesReviewPage: React.FC = () => {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-tertiary)]">
                   <span>Contact details are managed by HireNest</span>
-                  <span>Resume available on request from HireNest</span>
                 </div>
               </div>
             ))}
