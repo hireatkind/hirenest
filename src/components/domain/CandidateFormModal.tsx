@@ -367,6 +367,10 @@ export const CandidateFormModal: React.FC<{
     const readyItems = bulkItems.filter((i) => i.status === 'ready');
     if (readyItems.length === 0) return;
 
+    if (!window.confirm(
+      'Confirm each resume in this batch was provided by its candidate or that the candidate authorised you to upload it.'
+    )) return;
+
     setBulkSubmitting(true);
     let createdCount = 0;
     let duplicateCount = 0;
@@ -430,7 +434,7 @@ export const CandidateFormModal: React.FC<{
         let importWarning = '';
         if (item.file && item.resumeHash) {
           try {
-            await uploadCandidateResume(result.candidate_id, item.file, item.resumeHash, { reparse: false });
+            await uploadCandidateResume(result.candidate_id, item.file, item.resumeHash, { reparse: false, batchAuthorizationConfirmed: true });
           } catch (error) {
             importWarning = `Candidate saved, but resume upload failed: ${mapSupabaseError(error)}`;
           }

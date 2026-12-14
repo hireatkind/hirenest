@@ -469,6 +469,7 @@ export const RequirementFormModal: React.FC<{
       });
       setAiMeta({ label: res.label, source: res.source, reason: res.reason });
       setAiSkillSuggestions(res.skills);
+      if (!res.skills.length) setAiError('No skills found. Add more detail to the job description or enter skills directly.');
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'AI assistant unavailable right now');
     } finally {

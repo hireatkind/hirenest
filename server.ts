@@ -1,3 +1,4 @@
+import { suggestJobSkillsOffline } from './src/lib/jobSkillSuggestions';
 import { runTrialNotificationJob } from './trialNotifications';
 import express from 'express';
 import path from 'path';
@@ -1334,23 +1335,11 @@ function buildServerStaffingAiFallback(
   reason: AiFallbackReason = 'provider_error'
 ): Record<string, unknown> {
   if (feature === 'suggest_skills') {
-    const text = `${String(payload.title || '')} ${String(payload.description || '')}`;
-    const detected = extractStructuredFieldsFromText(text, 'jd.txt').skills;
-    const roleFallbacks = [
-      'Python',
-      'SQL',
-      'TypeScript',
-      'System Design',
-      'Cloud Architecture',
-      'CI/CD',
-      'REST APIs',
-      'Stakeholder Management',
-    ];
-    const merged = Array.from(new Set([...detected, ...roleFallbacks])).slice(0, 8);
+    const skills = suggestJobSkillsOffline(String(payload.title || ''), String(payload.description || ''));
     return tagTemplateResponse(
       {
         label: OFFLINE_AI_LABEL,
-        skills: merged,
+        skills,
       },
       reason
     );
@@ -3525,7 +3514,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
           ai,
           'gemini-2.5-flash-lite',
           `Requirement Title: ${title}\nJob Description:\n${description}`,
-          'You are an enterprise technical recruiter assistant. Extract 5 to 10 concise, standardized technical or domain skill tags from the job description. Return JSON only.',
+          'You are an enterprise technical recruiter assistant. Extract up to 10 concise skill tags supported by this specific job title or description. Include domain skills for non-technical roles. Omit unsupported skills and use an empty list when the input contains no skills. Return JSON only.',
           {
             type: Type.OBJECT,
             properties: {

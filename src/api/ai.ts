@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import { extractStructuredFieldsFromText } from '../lib/resumeParser';
+import { suggestJobSkillsOffline } from '../lib/jobSkillSuggestions';
 
 export interface ScreeningEvaluationSuggestion {
   strengths: string;
@@ -70,19 +70,7 @@ function buildClientStaffingAiFallback(
   reason: AiFallbackReason = 'network_unreachable'
 ): AiSuggestionResponse {
   if (feature === 'suggest_skills') {
-    const text = `${String(payload.title || '')} ${String(payload.description || '')}`;
-    const detected = extractStructuredFieldsFromText(text, 'jd.txt').skills;
-    const roleDefaults = [
-      'Python',
-      'SQL',
-      'TypeScript',
-      'System Design',
-      'Cloud Architecture',
-      'CI/CD',
-      'REST APIs',
-      'Stakeholder Management',
-    ];
-    const skills = Array.from(new Set([...detected, ...roleDefaults])).slice(0, 8);
+    const skills = suggestJobSkillsOffline(String(payload.title || ''), String(payload.description || ''));
     return tagTemplate({ label: OFFLINE_AI_LABEL, skills }, reason);
   }
 

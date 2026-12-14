@@ -238,7 +238,7 @@ export async function uploadCandidateResume(
   candidateId: string,
   file: File,
   resumeHash: string,
-  options: { reparse?: boolean; submissionId?: string | null; clarificationId?: string | null; documentKind?: 'resume' | 'supporting' } = {}
+  options: { reparse?: boolean; batchAuthorizationConfirmed?: boolean; submissionId?: string | null; clarificationId?: string | null; documentKind?: 'resume' | 'supporting' } = {}
 ): Promise<string> {
   const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   const ascii = String.fromCharCode(...signature);
@@ -286,7 +286,7 @@ export async function uploadCandidateResume(
     .single();
   if (actorError) throw actorError;
   const isCandidate = actor.role === 'candidate';
-  const candidateAuthorized = isCandidate ||
+  const candidateAuthorized = isCandidate || options.batchAuthorizationConfirmed === true ||
     (typeof window !== 'undefined' && window.confirm(
       'Confirm that this resume was provided by the candidate or that the candidate authorised you to upload it.'
     ));
