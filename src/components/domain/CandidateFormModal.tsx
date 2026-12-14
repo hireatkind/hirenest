@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -40,7 +40,10 @@ const candidateSchema = z.object({
   linkedin_url: z.string().optional(),
   current_title: z.string().min(2, 'Current title is required'),
   location: z.string().min(2, 'Location is required'),
-  total_experience_years: z.coerce.number().min(0, 'Experience must be >= 0'),
+  total_experience_years: z.preprocess(
+    (value) => value === '' ? null : value,
+    z.coerce.number().min(0, 'Experience must be >= 0').nullable(),
+  ),
   summary: z.string().optional(),
 });
 
@@ -57,7 +60,7 @@ interface BulkCandidateItem {
   phone: string;
   linkedin_url: string;
   location: string;
-  total_experience_years: number;
+  total_experience_years: number | null;
   skills: string[];
   summary: string;
   status: 'parsing' | 'ready' | 'creating' | 'created' | 'duplicate' | 'error';
@@ -80,7 +83,7 @@ function validateBulkItem(item: BulkCandidateItem): Record<string, string> {
   return errors;
 }
 
-export const CandidateFormModal: React.FC<{
+interface CandidateFormModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: (candidateId: string) => void;
@@ -90,7 +93,13 @@ export const CandidateFormModal: React.FC<{
   defaultMode?: 'single' | 'bulk';
   defaultEmploymentType?: EmploymentType;
   isAdmin?: boolean;
-}> = ({
+}
+
+export function CandidateFormModal(props: CandidateFormModalProps) {
+  return props.open ? <CandidateFormDialog {...props} /> : null;
+}
+
+const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
   open,
   onClose,
   onCreated,
@@ -102,9 +111,12 @@ export const CandidateFormModal: React.FC<{
   isAdmin = false,
 }) => {
   const { toast } = useToast();
-  const [mode, setMode] = useState<'single' | 'bulk'>(defaultMode);
+  const [mode, setMode] = useState<'single' | 'bulk'>(isSelfOnboarding ? 'single' : defaultMode);
   const [engagementType, setEngagementType] = useState<EmploymentType>(defaultEmploymentType);
-  const [employment, setEmployment] = useState<OnboardingDetails>({ ...emptyOnboarding });
+  const [employment, setEmployment] = useState<OnboardingDetails>(() => ({
+    ...emptyOnboarding,
+    employment_type: defaultEmploymentType === 'contract' ? 'C2C' : defaultEmploymentType === 'contract_to_hire' ? 'C2H' : 'FTE',
+  }));
   const contactPolicy = getContractContactPolicy(engagementType);
 
   // Vendor mapping (admin only)
@@ -138,115 +150,103 @@ export const CandidateFormModal: React.FC<{
   const [openToContract, setOpenToContract] = useState<boolean>(false);
   const [domainCategory, setDomainCategory] = useState<'it' | 'non_it'>('it');
 
+  const emptyCandidate: CandidateFormValues = {
+    full_name: defaultName,
+    email: defaultEmail,
+    phone: '',
+    linkedin_url: '',
+    current_title: '',
+    location: '',
+    total_experience_years: null,
+    summary: '',
+  };
   const {
     register,
     handleSubmit,
-    setValue,
     reset,
-    clearErrors,
     formState: { errors },
   } = useForm<CandidateFormValues>({
     resolver: zodResolver(candidateSchema) as never,
-    defaultValues: {
-      full_name: defaultName,
-      email: defaultEmail,
-      phone: '',
-      linkedin_url: '',
-      current_title: '',
-      location: '',
-      total_experience_years: 3,
-      summary: '',
-    },
+    defaultValues: emptyCandidate,
   });
-
+  const activeParse = useRef<AbortController | null>(null);
+  const bulkParses = useRef(new Set<AbortController>());
   useEffect(() => {
-    if (open) {
-      setMode(isSelfOnboarding ? 'single' : defaultMode);
-      setEngagementType(defaultEmploymentType);
-      setEmployment({ ...emptyOnboarding, employment_type: defaultEmploymentType === 'contract' ? 'C2C' : defaultEmploymentType === 'contract_to_hire' ? 'C2H' : 'FTE' });
-      setParsedSuccessBanner(null);
-      setFileError(null);
-      setSkillsError(null);
-      setContactError(null);
-      setSelectedVendorOrgId('');
-    }
-  }, [open, defaultMode, isSelfOnboarding, defaultEmploymentType]);
+    const runningBulkParses = bulkParses.current;
+    return () => {
+      activeParse.current?.abort();
+      runningBulkParses.forEach((controller) => controller.abort());
+    };
+  }, []);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) {
-      setResumeFile(null);
-      setResumeHash(null);
-      setParsedSuccessBanner(null);
-      return;
-    }
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+
+    activeParse.current?.abort();
+    const controller = new AbortController();
+    activeParse.current = controller;
+
+    reset(emptyCandidate);
+    setEmployment({ ...emptyOnboarding, employment_type: employment.employment_type });
+    setSkills([]);
+    setSkillsError(null);
+    setContactError(null);
+    setResumeFile(null);
+    setResumeHash(null);
+    setParsedSuccessBanner(null);
+    setOpenToContract(false);
+    setDomainCategory('it');
+
     const validationErr = validateResumeFile(file);
+    setFileError(validationErr);
     if (validationErr) {
-      setFileError(validationErr);
-      setResumeFile(null);
-      setResumeHash(null);
-      setParsedSuccessBanner(null);
+      setParsingSingle(false);
       return;
     }
 
-    setFileError(null);
     setResumeFile(file);
     setParsingSingle(true);
-    setParsedSuccessBanner(null);
 
     try {
-      const [hash, parsed] = await Promise.all([
-        computeFileSha256(file),
-        parseResumeFile(file),
-      ]);
+      const hash = await computeFileSha256(file);
+      if (controller.signal.aborted) return;
       setResumeHash(hash);
+      const parsed = await parseResumeFile(file, controller.signal);
+      if (controller.signal.aborted) return;
 
-      // Auto-populate all candidate form fields & clear any existing validation errors
-      setValue('full_name', parsed.full_name, { shouldValidate: true, shouldDirty: true });
-      setValue('current_title', parsed.current_title, { shouldValidate: true, shouldDirty: true });
-      setValue('location', parsed.location, { shouldValidate: true, shouldDirty: true });
-      setValue('total_experience_years', parsed.total_experience_years, {
-        shouldValidate: true,
-        shouldDirty: true,
+      reset({
+        full_name: parsed.full_name || defaultName,
+        email: contactPolicy.hideAndOmitContactFieldsByDefault ? '' : parsed.email || defaultEmail,
+        phone: contactPolicy.hideAndOmitContactFieldsByDefault ? '' : parsed.phone,
+        linkedin_url: parsed.linkedin_url,
+        current_title: parsed.current_title,
+        location: parsed.location,
+        total_experience_years: parsed.total_experience_years,
+        summary: parsed.summary,
       });
-      setValue('summary', parsed.summary, { shouldValidate: true, shouldDirty: true });
-
-      if (!contactPolicy.hideAndOmitContactFieldsByDefault) {
-        if (parsed.email) {
-          setValue('email', parsed.email, { shouldValidate: true, shouldDirty: true });
-        }
-        if (parsed.phone) {
-          setValue('phone', parsed.phone, { shouldValidate: true, shouldDirty: true });
-        }
+      setSkills(parsed.skills);
+      if (parsed.parseSource === 'filename_and_heuristics') {
+        setFileError('Could not read the resume text reliably. Review the filename suggestion and enter missing details manually.');
       } else {
-        setValue('email', '', { shouldValidate: false });
-        setValue('phone', '', { shouldValidate: false });
+        setParsedSuccessBanner('Resume parsed. Review the filled fields and enter any missing details.');
       }
-      if (parsed.linkedin_url) {
-        setValue('linkedin_url', parsed.linkedin_url, { shouldValidate: true, shouldDirty: true });
-      }
-
-      if (parsed.skills.length > 0) {
-        setSkills(parsed.skills);
-        setSkillsError(null);
-      }
-
-      clearErrors();
-      setParsedSuccessBanner(
-        `Resume parsed - auto-filled ${parsed.full_name} (${parsed.current_title}) and ${parsed.skills.length} skill(s).`
-      );
     } catch {
-      setFileError('Could not parse resume automatically; please review fields.');
+      if (!controller.signal.aborted) {
+        setFileError('Could not parse the resume automatically. Enter the candidate details manually.');
+      }
     } finally {
-      setParsingSingle(false);
+      if (!controller.signal.aborted) setParsingSingle(false);
     }
   };
 
   const handleBulkFilesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
+    const fileList = e.currentTarget.files;
     if (!fileList || fileList.length === 0) return;
 
     const files: File[] = Array.from(fileList);
+    e.currentTarget.value = '';
     const validFiles: File[] = [];
 
     for (const f of files) {
@@ -275,8 +275,8 @@ export const CandidateFormModal: React.FC<{
       email: '',
       phone: '',
       linkedin_url: '',
-      location: 'Hyderabad, India',
-      total_experience_years: 3,
+      location: '',
+      total_experience_years: null,
       skills: [],
       summary: '',
       status: 'parsing',
@@ -284,14 +284,16 @@ export const CandidateFormModal: React.FC<{
 
     setBulkItems((prev) => [...prev, ...placeholders]);
 
-    // Parse all selected files in parallel
+    const controller = new AbortController();
+    bulkParses.current.add(controller);
     await Promise.all(
       placeholders.map(async (item) => {
         try {
           const [hash, parsed] = await Promise.all([
             computeFileSha256(item.file),
-            parseResumeFile(item.file),
+            parseResumeFile(item.file, controller.signal),
           ]);
+          if (controller.signal.aborted) return;
           setBulkItems((prev) =>
             prev.map((row) => {
               if (row.id !== item.id) return row;
@@ -319,6 +321,7 @@ export const CandidateFormModal: React.FC<{
             })
           );
         } catch {
+          if (controller.signal.aborted) return;
           setBulkItems((prev) =>
             prev.map((row) =>
               row.id === item.id
@@ -334,7 +337,7 @@ export const CandidateFormModal: React.FC<{
       })
     );
 
-    e.target.value = '';
+    bulkParses.current.delete(controller);
   };
 
   const updateBulkItemField = <K extends keyof BulkCandidateItem>(
@@ -392,7 +395,7 @@ export const CandidateFormModal: React.FC<{
           p_linkedin_url: item.linkedin_url.trim() || null,
           p_current_title: item.current_title.trim() || 'Software Engineer',
           p_location: item.location.trim() || 'Hyderabad, India',
-          p_total_experience_years: Number(item.total_experience_years) || 3,
+          p_total_experience_years: item.total_experience_years,
           p_skills: item.skills.length > 0 ? item.skills : ['SQL', 'System Design'],
           p_summary: item.summary.trim() || null,
           p_resume_hash: item.resumeHash || null,
@@ -511,6 +514,7 @@ export const CandidateFormModal: React.FC<{
   };
 
   const onSubmit = async (values: CandidateFormValues) => {
+    if (parsingSingle || submitting) return;
     if (skills.length === 0) {
       setSkillsError('Enter at least one skill.');
       return;
@@ -567,7 +571,15 @@ export const CandidateFormModal: React.FC<{
 
       // Admin: map candidate to selected vendor org after creation
       if (isAdmin && selectedVendorOrgId) {
-        await reassignCandidateVendor(result.candidate_id, selectedVendorOrgId);
+        try {
+          await reassignCandidateVendor(result.candidate_id, selectedVendorOrgId);
+        } catch (error) {
+          toast({
+            title: 'Candidate created, but vendor mapping could not be saved',
+            description: mapSupabaseError(error),
+            tone: 'error',
+          });
+        }
       }
 
       // Candidate self-onboarding: persist contract preference and domain track
@@ -611,11 +623,6 @@ export const CandidateFormModal: React.FC<{
         description: saveWarnings.length ? saveWarnings.join(' ') : values.full_name,
         tone: saveWarnings.length ? 'info' : 'success',
       });
-      reset();
-      setSkills([]);
-      setResumeFile(null);
-      setResumeHash(null);
-      setParsedSuccessBanner(null);
       onCreated(result.candidate_id);
       onClose();
     } catch (err) {
@@ -635,7 +642,7 @@ export const CandidateFormModal: React.FC<{
     <>
       <Dialog
         open={open}
-        onClose={onClose}
+        onClose={() => { if (!submitting && !bulkSubmitting) onClose(); }}
         title={
           isSelfOnboarding
             ? 'Create candidate profile'
@@ -652,6 +659,7 @@ export const CandidateFormModal: React.FC<{
             <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
               <button
                 type="button"
+                disabled={submitting || bulkSubmitting}
                 onClick={() => setMode('single')}
                 className={`px-3 py-1.5 rounded-[4px] text-[12px] leading-[16px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                   mode === 'single'
@@ -664,6 +672,7 @@ export const CandidateFormModal: React.FC<{
               </button>
               <button
                 type="button"
+                disabled={submitting || bulkSubmitting}
                 onClick={() => setMode('bulk')}
                 className={`px-3 py-1.5 rounded-[4px] text-[12px] leading-[16px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                   mode === 'bulk'
@@ -727,6 +736,7 @@ export const CandidateFormModal: React.FC<{
                     type="file"
                     accept=".pdf,.doc,.docx"
                     onChange={handleFileChange}
+                    disabled={submitting}
                     className="hidden"
                   />
                 </label>
@@ -930,10 +940,10 @@ export const CandidateFormModal: React.FC<{
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border)]">
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
                 Cancel
               </Button>
-              <Button type="submit" loading={submitting} disabled={!dpdpNoticeAccepted}>
+              <Button type="submit" loading={submitting} disabled={!dpdpNoticeAccepted || parsingSingle}>
                 {isSelfOnboarding ? 'Complete profile' : 'Create candidate'}
               </Button>
             </div>
@@ -1078,12 +1088,12 @@ export const CandidateFormModal: React.FC<{
                           label="Exp (yrs)"
                           type="number"
                           step="0.5"
-                          value={String(item.total_experience_years)}
+                          value={item.total_experience_years ?? ''}
                           onChange={(e) =>
                             updateBulkItemField(
                               item.id,
                               'total_experience_years',
-                              Number(e.target.value) || 0
+                              e.target.value === '' ? null : Number(e.target.value)
                             )
                           }
                         />

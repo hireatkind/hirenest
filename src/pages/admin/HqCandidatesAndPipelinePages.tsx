@@ -569,21 +569,19 @@ export const HqCandidateDetailPage: React.FC = () => {
         p_candidate_id: cand.id,
         p_notes: submitNotes.trim() || null,
       });
-      if (res.status === 'created' && res.auto_rejected) {
-        await queryClient.invalidateQueries();
-        toast({ title: 'Submission automatically rejected', description: res.rejection_reason || 'Joining availability does not meet this requirement.', tone: 'error' });
-        return;
-      }
-
       if (res.status === 'duplicate') {
         setDupReason(res.reason);
         setSubmitMatchTarget(null);
         return;
       }
-      toast({ title: 'Submitted to requirement', tone: 'success' });
       setSubmitMatchTarget(null);
       setSubmitNotes('');
-      queryClient.invalidateQueries({ queryKey: ['candidate_submissions', id] });
+      setActiveTab('submissions');
+      setDrawerSubmissionId(res.submission_id);
+      void queryClient.invalidateQueries({ queryKey: ['candidate_submissions', id] });
+      toast(res.auto_rejected
+        ? { title: 'Submission automatically rejected', description: res.rejection_reason || 'Joining availability does not meet this requirement.', tone: 'error' }
+        : { title: 'Submitted to requirement', tone: 'success' });
     } catch (err) {
       toast({
         title: 'Submission failed',

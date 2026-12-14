@@ -518,6 +518,46 @@ export async function fetchRequirements(params: {
   return { data: paged, count: filtered.length };
 }
 
+export async function fetchVendorSubmissionRequirements({
+  vendorOrgId,
+  search,
+  page,
+  published = false,
+  signal,
+}: {
+  vendorOrgId: string;
+  search: string;
+  page: number;
+  published?: boolean;
+  signal?: AbortSignal;
+}): Promise<{ data: Requirement[]; hasNextPage: boolean }> {
+  const pageSize = 20;
+  const from = (page - 1) * pageSize;
+  let query = supabase
+    .from('requirements')
+    .select('*, requirement_vendor_shares!inner(requirement_id)')
+    .eq('status', 'open')
+    .eq('requirement_vendor_shares.vendor_org_id', vendorOrgId)
+    .is('requirement_vendor_shares.revoked_at', null)
+    .not('currency', 'like', '%|del=1%')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .range(from, from + pageSize);
+
+  if (published) query = query.eq('is_public', true);
+  if (search) {
+    const title = search.replace(/[\\%_*]/g, '\\$&');
+    query = query.ilike('title', `%${title}%`);
+  }
+  const { data, error } = await (signal ? query.abortSignal(signal) : query);
+  if (error) throw error;
+  const rows = data ?? [];
+  return {
+    data: (rows.slice(0, pageSize) as Requirement[]).filter((row) => !isRequirementSoftDeleted(row)),
+    hasNextPage: rows.length > pageSize,
+  };
+}
+
 export async function fetchRequirementById(
   id: string,
   options?: { viewerRole?: AppRole; viewerOrgId?: string | null; allowDeletedForAdminAudit?: boolean }

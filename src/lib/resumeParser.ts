@@ -5,7 +5,7 @@ export interface ParsedCandidateResume {
   phone: string;
   linkedin_url: string;
   location: string;
-  total_experience_years: number;
+  total_experience_years: number | null;
   skills: string[];
   summary: string;
   parseSource: 'ai_and_document' | 'document_text' | 'filename_and_heuristics';
@@ -108,7 +108,7 @@ export function parseHintsFromFileName(fileName: string): {
   name: string;
   title: string;
 } {
-  const withoutExt = fileName.replace(/\.[a-zA-Z0-9]+$/, '').trim();
+  const withoutExt = fileName.replace(/\.[a-zA-Z0-9]+$/, '').replace(/_/g, ' ').trim();
   const cleaned = withoutExt
     .replace(/\b(resume|cv|curriculum\s+vitae|updated|profile|final|v\d+)\b/gi, ' ')
     .replace(/\(\d+\)/g, ' ')
@@ -143,23 +143,6 @@ export function parseHintsFromFileName(fileName: string): {
     };
   }
 
-  // Fallback: split on underscores
-  const underscoreParts = cleaned
-    .split('_')
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (underscoreParts.length >= 3) {
-    const possibleName = underscoreParts.slice(0, 2).join(' ');
-    const possibleTitle = underscoreParts.slice(2).join(' ');
-    if (ROLE_KEYWORDS.test(possibleTitle)) {
-      return {
-        name: toTitleCase(possibleName),
-        title: toTitleCase(possibleTitle),
-      };
-    }
-  }
-
   return {
     name: toTitleCase(cleaned.replace(/[_-]/g, ' ')),
     title: '',
@@ -176,55 +159,13 @@ function inferSkillsFromTitleAndText(title: string, text: string): string[] {
     }
   }
 
-  // Additional domain skill inference if title mentions specific domains
-  const lowerTitle = title.toLowerCase();
-  if (lowerTitle.includes('database') || lowerTitle.includes('dba') || lowerTitle.includes('data')) {
-    found.add('Database Design');
-    found.add('SQL');
-    found.add('PostgreSQL');
-    found.add('Data Modeling');
-    found.add('Performance Tuning');
-  }
-  if (lowerTitle.includes('rearchitect') || lowerTitle.includes('architect')) {
-    found.add('System Design');
-    found.add('Database Architecture');
-  }
-  if (lowerTitle.includes('frontend') || lowerTitle.includes('react') || lowerTitle.includes('ui')) {
-    found.add('TypeScript');
-    found.add('React');
-    found.add('JavaScript');
-  }
-  if (lowerTitle.includes('backend') || lowerTitle.includes('full stack') || lowerTitle.includes('fullstack')) {
-    found.add('Node.js');
-    found.add('TypeScript');
-    found.add('PostgreSQL');
-    found.add('REST APIs');
-  }
-  if (lowerTitle.includes('devops') || lowerTitle.includes('cloud') || lowerTitle.includes('sre')) {
-    found.add('Docker');
-    found.add('Kubernetes');
-    found.add('CI/CD');
-    found.add('AWS');
-  }
-  if (lowerTitle.includes('qa') || lowerTitle.includes('test')) {
-    found.add('QA Automation');
-    found.add('Selenium');
-    found.add('Playwright');
-  }
-
-  if (found.size === 0) {
-    found.add('Problem Solving');
-    found.add('System Design');
-  }
-
   return Array.from(found).slice(0, 12);
 }
 
-function inferExperienceYears(title: string, text: string): number {
+function inferExperienceYears(text: string): number | null {
   const expPatterns = [
     /(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:overall\s+|total\s+|professional\s+|it\s+)?experience/i,
     /experience\s*[:\-]?\s*(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)/i,
-    /(\d{1,2}(?:\.\d)?)\s*\+\s*(?:years?|yrs?)/i,
   ];
   for (const rx of expPatterns) {
     const m = text.match(rx);
@@ -236,20 +177,16 @@ function inferExperienceYears(title: string, text: string): number {
     }
   }
 
-  const lowerTitle = title.toLowerCase();
-  if (lowerTitle.includes('principal') || lowerTitle.includes('director') || lowerTitle.includes('vp')) {
-    return 12;
-  }
-  if (lowerTitle.includes('architect') || lowerTitle.includes('rearchitect') || lowerTitle.includes('staff')) {
-    return 9;
-  }
-  if (lowerTitle.includes('senior') || lowerTitle.includes('sr') || lowerTitle.includes('lead')) {
-    return 7;
-  }
-  if (lowerTitle.includes('junior') || lowerTitle.includes('associate') || lowerTitle.includes('intern')) {
-    return 2;
-  }
-  return 4;
+  return null;
+}
+
+const RESUME_HEADING = /^(?:(?:professional|career|work|technical)\s+)?(?:resume|cv|curriculum vitae|summary|profile|objective|experience|education|skills|contact(?: details| information)?|about me)\s*[:.]?$/i;
+const NAME_LINE = /^[\p{L}][\p{L}.'’–-]*(?:\s+[\p{L}][\p{L}.'’–-]*){0,4}$/u;
+
+function isNameLine(line: string): boolean {
+  return line.length >= 2 && line.length <= 60 && NAME_LINE.test(line) &&
+    !RESUME_HEADING.test(line) && !ROLE_KEYWORDS.test(line) &&
+    !KNOWN_LOCATIONS.some((location) => location.match.test(line));
 }
 
 export function extractStructuredFieldsFromText(
@@ -257,23 +194,25 @@ export function extractStructuredFieldsFromText(
   fileName: string
 ): ParsedCandidateResume {
   const fileHints = parseHintsFromFileName(fileName);
-  const text = rawText.replace(/\0/g, ' ').replace(/\s+/g, ' ').trim();
+  const lines = rawText.replace(/\0/g, '').split(/\r?\n/)
+    .map((line) => line.replace(/[^\S\r\n]+/g, ' ').trim())
+    .filter(Boolean);
+  const text = lines.join(' ');
+  const header = lines.slice(0, 8);
+  const headerName = header.find((line) => /^name\s*:/i.test(line))?.replace(/^name\s*:\s*/i, '');
+  const candidateName = headerName || header.slice(0, 4).find(isNameLine);
 
   // 1. Email
   const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
   const email = emailMatch ? emailMatch[0].toLowerCase() : '';
 
-  // 2. Phone
-  const phoneMatch = text.match(
-    /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4,5}/
-  );
-  let phone = '';
-  if (phoneMatch) {
-    const digits = phoneMatch[0].replace(/[^\d+]/g, '');
-    if (digits.replace(/\D/g, '').length >= 10 && digits.replace(/\D/g, '').length <= 13) {
-      phone = phoneMatch[0].trim();
-    }
-  }
+  // Keep phone matching within a line so dates on adjacent lines cannot form a number.
+  const phone = lines.flatMap((line) => Array.from(line.matchAll(
+    /(?<![\p{L}\d])(?:\+?\d|\()[- ().\d]{8,23}\d(?![\p{L}\d])/gu,
+  ), ([match]) => match.trim())).find((candidate) => {
+    const length = candidate.replace(/\D/g, '').length;
+    return length >= 10 && length <= 15 && !/\b(?:19|20)\d{2}\s*[-–]\s*(?:19|20)\d{2}\b/.test(candidate);
+  }) ?? '';
 
   // 3. LinkedIn URL
   const linkedinMatch = text.match(
@@ -285,49 +224,23 @@ export function extractStructuredFieldsFromText(
       : `https://${linkedinMatch[0]}`
     : '';
 
-  // 4. Location
-  let location = '';
-  for (const loc of KNOWN_LOCATIONS) {
-    if (loc.match.test(text)) {
-      location = loc.formatted;
-      break;
-    }
-  }
-  if (!location) {
-    location = 'Hyderabad, India';
-  }
+  const locationLine = header.find((line) => /^(?:current )?(?:location|based in)\s*:/i.test(line));
+  const location = locationLine?.replace(/^[^:]+:\s*/, '') ||
+    KNOWN_LOCATIONS.find((entry) => header.some((line) => entry.match.test(line)))?.formatted || '';
 
-  // 5. Full Name & Title
-  let full_name = fileHints.name;
-  let current_title = fileHints.title;
-
-  if (!current_title) {
-    const titleMatch = text.match(
-      /\b((?:Senior|Lead|Principal|Staff|Chief|Associate|Junior)?\s*(?:Database|Full\s*Stack|Frontend|Backend|Software|Cloud|DevOps|Data|QA|Test|System|Solution|Platform|Site\s+Reliability)\s+(?:Engineer|Developer|Architect|Rearchitect|Designer|Consultant|Manager|Analyst|Specialist)(?:\s+Rearchitect|\s+Architect)?)\b/i
-    );
-    if (titleMatch) {
-      current_title = toTitleCase(titleMatch[1]);
-    }
-  }
-  if (!current_title) {
-    current_title = 'Senior Software Engineer';
-  }
-
-  if (!full_name || full_name.length < 2) {
-    full_name = 'Candidate';
-  }
-
-  // 6. Experience years
-  const total_experience_years = inferExperienceYears(current_title, text);
-
-  // 7. Skills
-  const skills = inferSkillsFromTitleAndText(current_title, text);
-
-  // 8. Summary
-  const summary =
-    `${full_name} - ${current_title} with ${total_experience_years}+ years of experience in ${skills
-      .slice(0, 5)
-      .join(', ')}.`;
+  const headerTitle = header.find((line) =>
+    line !== candidateName && line.length <= 80 && ROLE_KEYWORDS.test(line) &&
+    !line.includes('@') && !/https?:|\d{1,2}\s*\+?\s*(?:years|yrs)/i.test(line)
+  );
+  const full_name = candidateName && isNameLine(candidateName)
+    ? candidateName
+    : isNameLine(fileHints.name) ? fileHints.name : '';
+  const current_title = headerTitle || (ROLE_KEYWORDS.test(fileHints.title) ? fileHints.title : '');
+  const total_experience_years = inferExperienceYears(text);
+  const skills = inferSkillsFromTitleAndText(headerTitle || '', text);
+  const summaryIndex = lines.findIndex((line) => /^(?:(?:professional|career)\s+)?summary\s*:?$/i.test(line));
+  const summaryLine = summaryIndex < 0 ? '' : lines[summaryIndex + 1] || '';
+  const summary = RESUME_HEADING.test(summaryLine) ? '' : summaryLine;
 
   return {
     full_name,
@@ -339,7 +252,7 @@ export function extractStructuredFieldsFromText(
     total_experience_years,
     skills,
     summary,
-    parseSource: text.length > 60 ? 'document_text' : 'filename_and_heuristics',
+    parseSource: text ? 'document_text' : 'filename_and_heuristics',
   };
 }
 
@@ -354,71 +267,42 @@ async function arrayBufferToBase64(buffer: ArrayBuffer): Promise<string> {
   return btoa(binary);
 }
 
-/**
- * Extracts printable text from a file locally in the browser as a fast first pass,
- * then enriches via POST /api/resumes/parse on the server.
- */
-export async function parseResumeFile(file: File): Promise<ParsedCandidateResume> {
+/** Prefer server extraction and use local document text when the server cannot read the file. */
+export async function parseResumeFile(file: File, signal?: AbortSignal): Promise<ParsedCandidateResume> {
   const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  signal?.throwIfAborted();
 
-  // Extract printable ASCII runs locally
-  let localAscii = '';
-  let currentRun = '';
-  for (let i = 0; i < Math.min(bytes.length, 500_000); i++) {
-    const code = bytes[i];
-    if (code >= 32 && code <= 126) {
-      currentRun += String.fromCharCode(code);
-    } else {
-      if (currentRun.length >= 4) {
-        localAscii += currentRun + ' ';
+  // Base64 expands the request body. Keep the upload below Vercel's request limit.
+  if (file.size <= 3 * 1024 * 1024) {
+    try {
+      const session = typeof window === 'undefined'
+        ? null
+        : (await (await import('./supabase')).supabase.auth.getSession()).data.session;
+      signal?.throwIfAborted();
+      const res = await fetch('/api/resumes/parse', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          base64Data: await arrayBufferToBase64(buffer),
+        }),
+        signal,
+      });
+      if (res.ok) {
+        const { parsed } = (await res.json()) as { parsed?: ParsedCandidateResume };
+        if (parsed && parsed.parseSource !== 'filename_and_heuristics') return parsed;
       }
-      currentRun = '';
+    } catch {
+      signal?.throwIfAborted();
     }
   }
-  if (currentRun.length >= 4) localAscii += currentRun;
 
-  const localParsed = extractStructuredFieldsFromText(localAscii, file.name);
-
-  try {
-    const base64Data = await arrayBufferToBase64(buffer);
-    const res = await fetch('/api/resumes/parse', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileName: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        base64Data,
-      }),
-    });
-
-    if (res.ok) {
-      const serverData = (await res.json()) as { parsed?: Partial<ParsedCandidateResume> };
-      const p = serverData.parsed;
-      if (p) {
-        return {
-          full_name: p.full_name || localParsed.full_name,
-          current_title: p.current_title || localParsed.current_title,
-          email: p.email || localParsed.email,
-          phone: p.phone || localParsed.phone,
-          linkedin_url: p.linkedin_url || localParsed.linkedin_url,
-          location: p.location || localParsed.location,
-          total_experience_years:
-            typeof p.total_experience_years === 'number' && p.total_experience_years >= 0
-              ? p.total_experience_years
-              : localParsed.total_experience_years,
-          skills:
-            Array.isArray(p.skills) && p.skills.length > 0
-              ? p.skills
-              : localParsed.skills,
-          summary: p.summary || localParsed.summary,
-          parseSource: p.parseSource || localParsed.parseSource,
-        };
-      }
-    }
-  } catch {
-    // Fallback to localParsed if server is unreachable
-  }
-
-  return localParsed;
+  const { readResumeText } = await import('./resumeText');
+  const text = await readResumeText(new Uint8Array(buffer)).catch(() => '');
+  signal?.throwIfAborted();
+  return extractStructuredFieldsFromText(text, file.name);
 }

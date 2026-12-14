@@ -65,6 +65,7 @@ import {
 } from '../../components/domain/RequirementsPipelineView';
 import {
   fetchRequirements,
+  fetchVendorSubmissionRequirements,
   fetchRequirementById,
   fetchRequirementVendorShares,
   acknowledgeRequirement,
@@ -1860,9 +1861,11 @@ export const VendorCandidateDetailPage: React.FC = () => {
 
   // Manual requirement mapping state (submitting this candidate to an open requirement)
   const [manualReqOpen, setManualReqOpen] = useState(false);
-  const [manualReqList, setManualReqList] = useState<Requirement[]>([]);
-  const [manualReqLoading, setManualReqLoading] = useState(false);
-  const [manualSelectedReqId, setManualSelectedReqId] = useState('');
+  const [manualReqSearch, setManualReqSearch] = useState('');
+  const [manualReqFilter, setManualReqFilter] = useState('');
+  const [manualReqPage, setManualReqPage] = useState(1);
+  const [manualReqSource, setManualReqSource] = useState<'shared' | 'published'>('shared');
+  const [manualSelectedReq, setManualSelectedReq] = useState<Requirement | null>(null);
   const [manualReqNotes, setManualReqNotes] = useState('');
   const [manualReqSubmitting, setManualReqSubmitting] = useState(false);
   const [manualReqDupReason, setManualReqDupReason] = useState<string | null>(null);
@@ -1882,17 +1885,33 @@ export const VendorCandidateDetailPage: React.FC = () => {
   const { data: matchesData } = useQuery({
     queryKey: ['vendor_candidate_matches', id, matchesPage],
     queryFn: () => fetchMatchesForCandidate({ candidateId: id!, page: matchesPage }),
-    enabled: Boolean(id),
+    enabled: Boolean(id && activeTab === 'matches' && !manualReqOpen),
     refetchInterval: 8000,
     refetchOnWindowFocus: true,
   });
-
   const { data: myShares = [] } = useQuery({
     queryKey: ['vendor_shares', profile?.org_id],
     queryFn: () => fetchRequirementVendorShares(undefined, profile?.org_id || undefined),
-    enabled: Boolean(profile?.org_id),
+    enabled: Boolean(profile?.org_id && activeTab === 'matches' && !manualReqOpen),
   });
-  const sharedReqIds = new Set(myShares.filter((s) => !s.revoked_at).map((s) => s.requirement_id));
+  const sharedReqIds = new Set(myShares.filter((share) => !share.revoked_at).map((share) => share.requirement_id));
+
+  const manualRequirements = useQuery({
+    queryKey: ['vendor_submission_requirements', profile?.org_id, manualReqSource, manualReqFilter, manualReqPage],
+    queryFn: ({ signal }) => fetchVendorSubmissionRequirements({
+      vendorOrgId: profile!.org_id!,
+      search: manualReqFilter,
+      page: manualReqPage,
+      published: manualReqSource === 'published',
+      signal,
+    }),
+    enabled: Boolean(profile?.org_id && manualReqOpen),
+  });
+  const manualReqList = manualRequirements.data?.data ?? [];
+  const manualPreview = useMemo(
+    () => manualSelectedReq && cand ? buildCandidateMatchRecord(manualSelectedReq, cand) : null,
+    [manualSelectedReq, cand],
+  );
 
   const { data: submissionsData } = useQuery({
     queryKey: ['vendor_candidate_submissions', id, profile?.org_id],
@@ -2001,8 +2020,26 @@ export const VendorCandidateDetailPage: React.FC = () => {
     }
   };
 
+  function showSubmissionStatus(result: {
+    submission_id: string;
+    auto_rejected?: boolean;
+    rejection_reason?: string | null;
+  }) {
+    setActiveTab('submissions');
+    setDrawerSubId(result.submission_id);
+    void queryClient.invalidateQueries({ queryKey: ['vendor_candidate_submissions', id] });
+    void queryClient.invalidateQueries({ queryKey: ['vendor_submissions_list', profile?.org_id] });
+    toast(result.auto_rejected
+      ? {
+          title: 'Submission automatically rejected',
+          description: result.rejection_reason || 'Joining availability does not meet this requirement.',
+          tone: 'error',
+        }
+      : { title: 'Candidate submitted to requirement', tone: 'success' });
+  }
+
   const handleSubmitToRequirement = async () => {
-    if (!submitTarget || !cand) return;
+    if (!submitTarget || !cand || submitting) return;
     setSubmitting(true);
     try {
       const res = await submitCandidateRpc({
@@ -2010,84 +2047,57 @@ export const VendorCandidateDetailPage: React.FC = () => {
         p_candidate_id: cand.id,
         p_notes: submitNotes.trim() || null,
       });
-      if (res.status === 'created' && res.auto_rejected) {
-        await queryClient.invalidateQueries();
-        toast({ title: 'Submission automatically rejected', description: res.rejection_reason || 'Joining availability does not meet this requirement.', tone: 'error' });
-        return;
-      }
-
+      setSubmitTarget(null);
       if (res.status === 'duplicate') {
         setDupReason(res.reason);
-        setSubmitTarget(null);
         return;
       }
-      toast({
-        title: 'Candidate submitted to requirement',
-        tone: 'success',
-      });
-      setSubmitTarget(null);
       setSubmitNotes('');
-      queryClient.invalidateQueries({ queryKey: ['vendor_candidate_submissions', id] });
-      // NDA soft gate: show nudge after 3rd or 4th submission if NDA not verified
-      if (profile?.org_id) {
-        const [count, verified] = await Promise.all([
+      showSubmissionStatus(res);
+      if (!res.auto_rejected && profile?.org_id) {
+        void Promise.all([
           getVendorSubmissionCount(profile.org_id),
           vendorNdaIsVerified(profile.org_id),
-        ]);
-        if (!verified && (count === 3 || count === 4)) {
-          setShowNdaAlert(true);
-        }
+        ]).then(([count, verified]) => {
+          if (!verified && (count === 3 || count === 4)) setShowNdaAlert(true);
+        }).catch(() => undefined);
       }
     } catch (err) {
-      toast({
-        title: 'Submission failed',
-        description: mapSupabaseError(err),
-        tone: 'error',
-      });
+      toast({ title: 'Submission failed', description: mapSupabaseError(err), tone: 'error' });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const openManualMap = async () => {
-    setManualReqOpen(true);
-    setManualReqLoading(true);
-    setManualSelectedReqId('');
+  const openManualMap = () => {
+    setManualReqSearch('');
+    setManualReqFilter('');
+    setManualReqSource('shared');
+    setManualReqPage(1);
+    setManualSelectedReq(null);
     setManualReqNotes('');
     setManualReqDupReason(null);
-    try {
-      const res = await fetchRequirements({ status: 'open', forVendor: true, pageSize: 200 } as Parameters<typeof fetchRequirements>[0]);
-      setManualReqList(res.data.filter((r) => r.status === 'open'));
-    } catch {
-      toast({ title: 'Could not load requirements', tone: 'error' });
-    } finally {
-      setManualReqLoading(false);
-    }
+    setManualReqOpen(true);
   };
 
   const handleManualSubmit = async () => {
-    if (!manualSelectedReqId || !id) return;
+    if (!manualSelectedReq || !id || manualReqSubmitting) return;
     setManualReqSubmitting(true);
     try {
       const res = await submitCandidateRpc({
-        p_requirement_id: manualSelectedReqId,
+        p_requirement_id: manualSelectedReq.id,
         p_candidate_id: id,
         p_notes: manualReqNotes.trim() || null,
       });
-      if (res.status === 'created' && res.auto_rejected) {
-        await queryClient.invalidateQueries();
-        toast({ title: 'Submission automatically rejected', description: res.rejection_reason || 'Joining availability does not meet this requirement.', tone: 'error' });
-        return;
-      }
-
       if (res.status === 'duplicate') {
         setManualReqDupReason(res.reason ?? 'Already submitted to this requirement.');
         return;
       }
-      toast({ title: 'Candidate submitted successfully', tone: 'success' });
       setManualReqOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['vendor_candidate_submissions', id] });
-      queryClient.invalidateQueries({ queryKey: ['vendor_candidate_matches', id] });
+      setManualSelectedReq(null);
+      setManualReqNotes('');
+      showSubmissionStatus(res);
+      void queryClient.invalidateQueries({ queryKey: ['vendor_candidate_matches', id] });
     } catch (err) {
       toast({ title: 'Submission failed', description: mapSupabaseError(err), tone: 'error' });
     } finally {
@@ -2587,9 +2597,9 @@ export const VendorCandidateDetailPage: React.FC = () => {
       {/* Manual Requirement Mapping Dialog */}
       <Dialog
         open={manualReqOpen}
-        onClose={() => setManualReqOpen(false)}
+        onClose={() => { if (!manualReqSubmitting) setManualReqOpen(false); }}
         title="Submit candidate to an open requirement"
-        description={`Select any active requirement to map and submit ${cand.full_name} directly.`}
+        description={`Choose an open requirement to submit ${cand.full_name}.`}
         maxWidth="max-w-[560px]"
       >
         {manualReqDupReason ? (
@@ -2598,7 +2608,7 @@ export const VendorCandidateDetailPage: React.FC = () => {
               ⚠️ Already submitted: {manualReqDupReason}
             </div>
             <div className="flex gap-2 justify-end">
-              <Button size="sm" variant="outline" onClick={() => { setManualReqDupReason(null); setManualSelectedReqId(''); }}>
+              <Button size="sm" variant="outline" onClick={() => { setManualReqDupReason(null); setManualSelectedReq(null); }}>
                 Try another requirement
               </Button>
               <Button size="sm" variant="outline" onClick={() => setManualReqOpen(false)}>Close</Button>
@@ -2606,77 +2616,110 @@ export const VendorCandidateDetailPage: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-4">
-            {manualReqLoading ? (
-              <div className="text-[13px] text-[var(--text-secondary)] py-4 text-center">Loading open requirements…</div>
+            <Select
+              label="Requirement source"
+              value={manualReqSource}
+              onChange={(event) => {
+                setManualReqSource(event.target.value === 'published' ? 'published' : 'shared');
+                setManualReqPage(1);
+              }}
+              options={[
+                { value: 'shared', label: 'Shared with my agency' },
+                { value: 'published', label: 'Published and shared with my agency' },
+              ]}
+            />
+            <form className="flex items-end gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              setManualReqPage(1);
+              setManualReqFilter(manualReqSearch.trim());
+            }}>
+              <Input
+                label="Search requirements by title"
+                type="search"
+                value={manualReqSearch}
+                onChange={(event) => setManualReqSearch(event.target.value)}
+              />
+              <Button type="submit" variant="outline">Search</Button>
+            </form>
+            {manualRequirements.isPending ? (
+              <p role="status" className="text-[13px] py-3">Loading open requirements…</p>
+            ) : manualRequirements.error ? (
+              <ErrorState message="Could not load requirements." onRetry={() => void manualRequirements.refetch()} />
             ) : (
               <>
-                <Select
-                  label="Select open requirement"
-                  value={manualSelectedReqId}
-                  onChange={(e) => setManualSelectedReqId(e.target.value)}
-                  options={[
-                    { value: '', label: '— Choose an open requirement —' },
-                    ...manualReqList.map((r) => ({
-                      value: r.id,
-                      label: `${r.title} · ${r.employment_type === 'full_time' ? 'FTE' : r.employment_type.replace(/_/g, ' ')} · ${r.min_experience}–${r.max_experience ?? r.min_experience} yrs`,
-                    })),
-                  ]}
-                />
-                {(() => {
-                  const selReq = manualReqList.find((r) => r.id === manualSelectedReqId);
-                  if (!selReq || !cand) return null;
-                  const previewMatch = buildCandidateMatchRecord(selReq, cand);
-                  return (
-                    <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 space-y-2 text-[12px]">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[var(--text-primary)]">Deterministic Fitment Score</span>
-                        <span className="font-mono font-bold text-[14px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                          {previewMatch.final_score}/100
-                        </span>
-                      </div>
-                      <div className="text-[var(--text-secondary)]">
-                        <strong>Experience:</strong> {cand.total_experience_years ?? 0} yrs (JD requires {selReq.min_experience}–{selReq.max_experience} yrs)
-                      </div>
-                      {previewMatch.matched_skills.length > 0 && (
-                        <div>
-                          <span className="text-emerald-700 font-medium">Matched skills ({previewMatch.matched_skills.length}): </span>
-                          <span className="text-[var(--text-primary)]">{previewMatch.matched_skills.slice(0, 6).join(', ')}{previewMatch.matched_skills.length > 6 ? '…' : ''}</span>
-                        </div>
-                      )}
-                      {previewMatch.unproven_skills.length > 0 && (
-                        <div>
-                          <span className="text-amber-700 font-medium">Unproven / Missed skills ({previewMatch.unproven_skills.length}): </span>
-                          <span className="text-[var(--text-secondary)]">{previewMatch.unproven_skills.slice(0, 6).join(', ')}{previewMatch.unproven_skills.length > 6 ? '…' : ''}</span>
-                        </div>
-                      )}
-                      <VendorCommercialSummary requirement={selReq} />
-                      {!parseRequirementMeta(selReq).commercial && selReq.employment_type === 'full_time' && selReq.vendor_charge_pct != null && (
-                        <div className="pt-1 text-[11px] font-medium text-emerald-700 border-t border-[var(--border)]">
-                          💰 Placement fee: {selReq.vendor_charge_pct}% of CTC upon successful hire
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-                <Textarea
-                  label="Notes (optional)"
-                  value={manualReqNotes}
-                  onChange={(e) => setManualReqNotes(e.target.value)}
-                  placeholder="Add any context for the recruiter…"
-                  rows={3}
-                />
-                <div className="flex justify-end gap-2 pt-1">
-                  <Button size="sm" variant="outline" onClick={() => setManualReqOpen(false)}>Cancel</Button>
-                  <Button
-                    size="sm"
-                    disabled={!manualSelectedReqId || manualReqSubmitting}
-                    onClick={handleManualSubmit}
-                  >
-                    {manualReqSubmitting ? 'Submitting…' : 'Submit Candidate'}
-                  </Button>
-                </div>
+                {manualReqList.length > 0 && (
+                  <Select
+                    label="Select open requirement"
+                    value={manualReqList.find((r) => r.id === manualSelectedReq?.id)?.id ?? ''}
+                    onChange={(event) => setManualSelectedReq(manualReqList.find((r) => r.id === event.target.value) || null)}
+                    options={[
+                      { value: '', label: 'Choose an open requirement' },
+                      ...manualReqList.map((r) => ({
+                        value: r.id,
+                        label: `${r.title} · ${r.employment_type === 'full_time' ? 'FTE' : r.employment_type.replace(/_/g, ' ')} · ${formatExperienceRange(r.min_experience, r.max_experience)}`,
+                      })),
+                    ]}
+                  />
+                )}
+                {manualReqList.length === 0 && (
+                  <p className="text-[13px]">No open requirements found on this page.</p>
+                )}
+                {(manualReqPage > 1 || manualRequirements.data?.hasNextPage) && (
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <Button size="sm" variant="outline" disabled={manualReqPage === 1} onClick={() => setManualReqPage(manualReqPage - 1)}>Previous</Button>
+                    <span>Page {manualReqPage}</span>
+                    <Button size="sm" variant="outline" disabled={!manualRequirements.data?.hasNextPage} onClick={() => setManualReqPage(manualReqPage + 1)}>Next</Button>
+                  </div>
+                )}
               </>
             )}
+            {manualSelectedReq && manualPreview && (
+              <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 space-y-2 text-[12px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--text-primary)]">Deterministic Fitment Score</span>
+                  <span className="font-mono font-bold text-[14px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                    {manualPreview.final_score}/100
+                  </span>
+                </div>
+                <div className="text-[var(--text-secondary)]">
+                  <strong>{manualSelectedReq.title}</strong> · {cand.total_experience_years ?? 0} yrs of experience (JD requires {formatExperienceRange(manualSelectedReq.min_experience, manualSelectedReq.max_experience)})
+                </div>
+                {manualPreview.matched_skills.length > 0 && (
+                  <div>
+                    <span className="text-emerald-700 font-medium">Matched skills ({manualPreview.matched_skills.length}): </span>
+                    <span className="text-[var(--text-primary)]">{manualPreview.matched_skills.slice(0, 6).join(', ')}{manualPreview.matched_skills.length > 6 ? '…' : ''}</span>
+                  </div>
+                )}
+                {manualPreview.unproven_skills.length > 0 && (
+                  <div>
+                    <span className="text-amber-700 font-medium">Unproven / Missed skills ({manualPreview.unproven_skills.length}): </span>
+                    <span className="text-[var(--text-secondary)]">{manualPreview.unproven_skills.slice(0, 6).join(', ')}{manualPreview.unproven_skills.length > 6 ? '…' : ''}</span>
+                  </div>
+                )}
+                {manualSelectedReq.employment_type === 'full_time' && manualSelectedReq.vendor_charge_pct != null && (
+                  <div className="pt-1 text-[11px] font-medium text-emerald-700 border-t border-[var(--border)]">
+                    💰 Placement fee: {manualSelectedReq.vendor_charge_pct}% of CTC upon successful hire
+                  </div>
+                )}
+              </div>
+            )}
+            <Textarea
+              label="Notes (optional)"
+              value={manualReqNotes}
+              onChange={(e) => setManualReqNotes(e.target.value)}
+              placeholder="Add any context for the recruiter…"
+              rows={3}
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <Button size="sm" variant="outline" disabled={manualReqSubmitting} onClick={() => setManualReqOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                disabled={!manualSelectedReq || manualReqSubmitting}
+                onClick={handleManualSubmit}
+              >
+                {manualReqSubmitting ? 'Submitting…' : 'Submit Candidate'}
+              </Button>
+            </div>
           </div>
         )}
       </Dialog>
