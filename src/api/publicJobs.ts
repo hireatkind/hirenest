@@ -18,6 +18,7 @@ export interface PublicJob {
     | null;
   openings: number;
   currency: string;
+  budget_label?: string;
   /** Hours vendors have to submit candidates once the requirement is shared. */
   submission_sla_hours?: number | null;
   client_org_name: string | null;
@@ -37,6 +38,26 @@ export interface PublicJobSummary {
   client_org_name: string | null;
   posted_at: string;
   currency?: string;
+  budget_label?: string;
+}
+
+// Budgets are optional so the board can still load if the budget lookup fails.
+async function withPublishedBudgets<T extends { id: string; budget_label?: string }>(jobs: T[]): Promise<T[]> {
+  if (!jobs.length) return jobs;
+
+  try {
+    const response = await fetch('/api/public-job-budgets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: jobs.map((job) => job.id) }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return jobs;
+    const { budgets } = await response.json() as { budgets: Record<string, string> };
+    return jobs.map((job) => ({ ...job, budget_label: budgets[job.id] }));
+  } catch {
+    return jobs;
+  }
 }
 
 export async function fetchPublicJob(slug: string): Promise<PublicJob | null> {
@@ -45,7 +66,10 @@ export async function fetchPublicJob(slug: string): Promise<PublicJob | null> {
   });
   if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
-  if (row) return row as PublicJob;
+  if (row) {
+    const [job] = await withPublishedBudgets([row as PublicJob]);
+    return job;
+  }
   // Closed, on-hold or non-public requirements are still valid shared links.
   try {
     const res = await fetch(`/api/public-job/${encodeURIComponent(slug)}`);
@@ -66,5 +90,5 @@ export async function listPublicJobs(
     p_offset: offset,
   });
   if (error) throw error;
-  return (data || []) as PublicJobSummary[];
+  return withPublishedBudgets((data || []) as PublicJobSummary[]);
 }

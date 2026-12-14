@@ -2,7 +2,7 @@ import React from 'react';
 import { RequirementRibbon } from '../../components/domain/RequirementRibbon';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Briefcase, Building2, Clock3, MapPin, Search } from 'lucide-react';
+import { Briefcase, Building2, Clock3, MapPin, Search, Wallet } from 'lucide-react';
 import { listPublicJobs, type PublicJobSummary } from '../../api/publicJobs';
 import { PublicNav, PUBLIC_FONT } from './PublicNav';
 
@@ -204,6 +204,12 @@ const JobRow: React.FC<{ job: PublicJobSummary }> = ({ job }) => {
           {job.location && <span className="inline-flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />{job.location}{job.work_mode ? ` · ${WORK_MODE_LABEL[job.work_mode]}` : ''}</span>}
           <span className="inline-flex items-center gap-1.5"><Clock3 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />{formatExperience(job.min_experience, job.max_experience)}</span>
           <span className="inline-flex items-center gap-1.5"><Briefcase className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />{EMPLOYMENT_LABEL[employmentType] || 'Full-time'}</span>
+          {job.budget_label && (
+            <span className="inline-flex items-center gap-1.5">
+              <Wallet className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              Budget {job.budget_label}
+            </span>
+          )}
         </div>
       </div>
       <div className="flex items-center justify-between gap-4 border-t border-slate-100 pt-3 md:flex-col md:items-end md:border-0 md:pt-0">

@@ -1,4 +1,5 @@
 import { listAcknowledgedShares, runVendorSlaReminders, sendManualVendorSlaReminder } from './vendorSlaReminders';
+import { budgetGstSuffix } from './src/lib/format';
 import { suggestJobSkillsOffline } from './src/lib/jobSkillSuggestions';
 import { runTrialNotificationJob } from './trialNotifications';
 import express from 'express';
@@ -24,6 +25,7 @@ import {
   computeServerTrialDaysRemaining,
   detectDuplicateRequirementGroups,
   evaluateRequirementAccess,
+  formatBudgetDisplay,
   getMilestoneForDaysRemaining,
   isRequirementSoftDeleted,
   parseRequirementMeta,
@@ -1767,6 +1769,42 @@ async function startServer() {
   // SHORT LINK RESOLVER (e.g. /r/HN-49A0DD → requirement UUID)
   // ==========================================================================
   registerStaffEnforcement(app, { authenticate: authenticateStaffingCaller, getAdmin: getSupabaseAdmin });
+
+  app.post('/api/public-job-budgets', async (req, res) => {
+    const ids: unknown = req.body?.ids;
+    if (!Array.isArray(ids) || ids.length > 200 || !ids.every(
+      (id) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id),
+    )) {
+      return res.status(400).json({ error: 'Invalid job IDs' });
+    }
+
+    res.set('Cache-Control', 'no-store');
+    if (ids.length === 0) return res.json({ budgets: {} });
+    const admin = getSupabaseAdmin();
+    if (!admin) return res.status(503).json({ error: 'Job budgets unavailable' });
+
+    try {
+      const { data, error } = await admin
+        .from('requirements')
+        .select('id, currency, vendor_visible_budget')
+        .in('id', [...new Set(ids)])
+        .eq('status', 'open')
+        .eq('is_public', true);
+      if (error) throw error;
+
+      const budgets: Record<string, string> = {};
+      for (const row of data) {
+        if (enterpriseStore.deletedRequirements[row.id]?.isDeleted || isRequirementSoftDeleted(row)) continue;
+        const meta = parseRequirementMeta(row);
+        if (![meta.budgetMin, meta.budgetMax].some((amount) => amount != null && Number.isFinite(amount) && amount > 0)) continue;
+        budgets[row.id] = formatBudgetDisplay(meta).formatted + budgetGstSuffix(meta);
+      }
+      return res.json({ budgets });
+    } catch (error) {
+      console.error('[public-job-budgets] Lookup failed:', error);
+      return res.status(500).json({ error: 'Job budgets unavailable' });
+    }
+  });
 
   app.get('/api/public-job/:slug', async (req, res) => {
     try {

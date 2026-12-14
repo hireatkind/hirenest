@@ -10,6 +10,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Wallet,
   MapPin,
   Share2,
   MessageCircle,
@@ -92,6 +93,7 @@ export const PublicJobPage: React.FC = () => {
     employment_type: (routeJobData.employment_type as 'full_time' | 'contract' | 'contract_to_hire' | 'part_time') || null,
     openings: typeof routeJobData.openings === 'number' ? routeJobData.openings : 1,
     currency: String(routeJobData.currency || 'INR'),
+    budget_label: undefined,
     submission_sla_hours: typeof routeJobData.submission_sla_hours === 'number' ? routeJobData.submission_sla_hours : null,
     client_org_name: null,
     status: typeof routeJobData.status === 'string' ? routeJobData.status : undefined,
@@ -189,6 +191,9 @@ export const PublicJobPage: React.FC = () => {
     { icon: <Building2 className="h-4 w-4" />, label: 'Work mode', value: job.work_mode ? WORK_MODE_LABEL[job.work_mode] : 'Not specified' },
     { icon: <Clock className="h-4 w-4" />, label: 'Experience', value: formatExperience(job.min_experience, job.max_experience) },
     { icon: <Briefcase className="h-4 w-4" />, label: 'Employment', value: empLabel },
+    ...(job.budget_label
+      ? [{ icon: <Wallet className="h-4 w-4" />, label: 'Budget', value: job.budget_label }]
+      : []),
     { icon: <Users className="h-4 w-4" />, label: 'Openings', value: `${job.openings}` },
     { icon: <Calendar className="h-4 w-4" />, label: 'Posted', value: formatPostedDate(job.posted_at) },
     ...(job.submission_sla_hours
