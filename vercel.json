@@ -3,10 +3,6 @@
   "regions": ["bom1"],
   "crons": [
     {
-      "path": "/api/alerts/run?job=vendor_sla",
-      "schedule": "*/5 * * * *"
-    },
-    {
       "path": "/api/sheet-sync/pull",
       "schedule": "0 6 * * *"
     },
