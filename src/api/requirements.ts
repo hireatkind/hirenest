@@ -34,12 +34,12 @@ const DEFAULT_PAGE_SIZE = 25;
 type VendorRequirementScope = VendorRequirementCapabilities & { previewOrgId?: string };
 
 /** Load approved preferences for the signed-in vendor or the vendor HQ is previewing. */
-export async function fetchCurrentVendorCapabilities(requireVendor = false): Promise<VendorRequirementScope | null> {
+export async function fetchCurrentVendorCapabilities(requireVendor = false, signal?: AbortSignal): Promise<VendorRequirementScope | null> {
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) throw sessionError;
   if (!session) return requireVendor ? {} : null;
-  const { data: profile, error: profileError } = await supabase.from('profiles')
-    .select('role, org_id, status').eq('id', session.user.id).maybeSingle();
+  const profileQuery = supabase.from('profiles').select('role, org_id, status').eq('id', session.user.id);
+  const { data: profile, error: profileError } = await (signal ? profileQuery.abortSignal(signal) : profileQuery).maybeSingle();
   if (profileError) throw profileError;
   const isVendor = Boolean(profile?.role?.startsWith('vendor_'));
   const isActiveHq = profile?.status === 'active' && (profile.role === 'admin' || profile.role === 'recruiter');
@@ -47,9 +47,9 @@ export async function fetchCurrentVendorCapabilities(requireVendor = false): Pro
   if (!isVendor && !previewOrgId) return requireVendor ? {} : null;
   const orgId = previewOrgId || profile?.org_id;
   if (profile?.status !== 'active' || !orgId) return {};
-  const { data, error } = await supabase.from('organizations')
-    .select('staffing_capabilities, engagement_models').eq('id', orgId)
-    .eq('type', 'vendor').eq('status', 'approved').maybeSingle();
+  const organizationQuery = supabase.from('organizations').select('staffing_capabilities, engagement_models')
+    .eq('id', orgId).eq('type', 'vendor').eq('status', 'approved');
+  const { data, error } = await (signal ? organizationQuery.abortSignal(signal) : organizationQuery).maybeSingle();
   if (error) throw error;
   return { ...data, previewOrgId: previewOrgId ?? undefined };
 }
@@ -126,9 +126,14 @@ const inFlightClientCreateLocks = new Map<
   Promise<Requirement & { wasDuplicatePrevented?: boolean }>
 >();
 
-export async function hydrateDeletedRequirementsFromBackend(): Promise<void> {
+export async function hydrateDeletedRequirementsFromBackend(signal?: AbortSignal): Promise<void> {
   try {
-    const res = await fetch('/api/requirements/governance-state');
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+    const res = await fetch('/api/requirements/governance-state', {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
+    });
     if (!res.ok) return;
     const data = await res.json();
     if (data && data.deletedRequirements && typeof data.deletedRequirements === 'object') {

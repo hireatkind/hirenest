@@ -2,7 +2,9 @@ import { supabase } from '../lib/supabase';
 import { buildSafeResumeStoragePath } from '../lib/hash';
 import { parseResumeFile } from '../lib/resumeParser';
 import {
+  candidateMatchEvidence,
   computeFineTunedCandidateMatch,
+  isQualifiedCandidateMatch,
   decomposeCompoundSkills,
 } from '../lib/matchingEngine';
 import {
@@ -398,14 +400,19 @@ export async function fetchMatchesForRequirement(params: {
   requirementId: string;
   page?: number;
   pageSize?: number;
+  signal?: AbortSignal;
 }): Promise<{ data: CandidateMatch[]; count: number }> {
   const page = params.page || 1;
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
   const from = (page - 1) * pageSize;
   const to = from + pageSize;
 
-  await hydrateDeletedRequirementsFromBackend();
-  const capabilities = await fetchCurrentVendorCapabilities();
+  const timeoutSignal = AbortSignal.timeout(25_000);
+  const signal = params.signal ? AbortSignal.any([params.signal, timeoutSignal]) : timeoutSignal;
+  const [capabilities] = await Promise.all([
+    fetchCurrentVendorCapabilities(false, signal),
+    hydrateDeletedRequirementsFromBackend(signal),
+  ]);
   const previewOrgId = capabilities?.previewOrgId;
   let candidatePool = supabase.from('candidates')
     .select('*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)')
@@ -416,17 +423,19 @@ export async function fetchMatchesForRequirement(params: {
   const [reqRes, matchesRes, candidatesRes] = await Promise.all([
     queryRequirementsForScope(capabilities)
       .eq('id', params.requirementId)
-      .maybeSingle(),
+      .abortSignal(signal).maybeSingle(),
     supabase
       .from('candidate_matches')
       .select(
         '*, candidates:candidate_id(*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name))'
       )
-      .eq('requirement_id', params.requirementId),
-    candidatePool,
+      .eq('requirement_id', params.requirementId).order('final_score', { ascending: false }).abortSignal(signal),
+    candidatePool.abortSignal(signal),
   ]);
 
+  if (reqRes.error) throw reqRes.error;
   if (matchesRes.error) throw matchesRes.error;
+  if (candidatesRes.error) throw candidatesRes.error;
 
   const requirement = reqRes.data as Requirement | null;
   const existingMatches = ((matchesRes.data || []) as CandidateMatch[]).filter(match =>
@@ -437,11 +446,12 @@ export async function fetchMatchesForRequirement(params: {
   // Reusable candidates (rejected, released, or from closed / on-hold requirements) must always
   // be evaluated against a new or similar requirement, even if they fall outside the newest 250.
   try {
+    const reusableSignal = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
     const { data: pastSubs } = await supabase
       .from('submissions')
       .select('candidate_id, stage, requirements:requirement_id(status)')
       .neq('requirement_id', params.requirementId)
-      .limit(1500);
+      .limit(1500).abortSignal(reusableSignal);
     const ACTIVE = new Set(['applied', 'recruiter_review', 'client_review', 'interviewing', 'offered']);
     const have = new Set(allCandidates.map((c) => c.id));
     const missing = new Set<string>();
@@ -464,7 +474,7 @@ export async function fetchMatchesForRequirement(params: {
         .select('*, source_vendor:source_vendor_org_id(id, name), owner_vendor:owner_vendor_org_id(id, name)')
         .in('id', ids);
       if (previewOrgId) extraQuery = extraQuery.eq('owner_vendor_org_id', previewOrgId);
-      const { data: extra } = await extraQuery;
+      const { data: extra } = await extraQuery.abortSignal(reusableSignal);
       allCandidates.push(...((extra || []) as Candidate[]));
     }
   } catch {
@@ -477,18 +487,7 @@ export async function fetchMatchesForRequirement(params: {
     return { data: [], count: 0 };
   }
 
-  // If the requirement has compound unsplit skill strings (e.g. separated by ';', '/', or 'and'),
-  // decompose and normalize them in the background so future RPCs & UI chips are clean.
-  const rawSkills = Array.isArray(requirement.skills) ? requirement.skills : [];
-  const atomicSkills = decomposeCompoundSkills(rawSkills);
-  const hasCompoundSkill = rawSkills.some((s) => /[;/\n]|,\s|\band\b/i.test(s));
-  if (!previewOrgId && hasCompoundSkill && atomicSkills.length > rawSkills.length) {
-    void supabase
-      .from('requirements')
-      .update({ skills: atomicSkills })
-      .eq('id', requirement.id);
-    requirement.skills = atomicSkills;
-  }
+  const normalizedRequirement = { ...requirement, skills: decomposeCompoundSkills(requirement.skills || []) };
 
   // Map existing matches by candidate_id to preserve override_score and DB IDs
   const existingByCandidateId = new Map<string, CandidateMatch>();
@@ -508,31 +507,22 @@ export async function fetchMatchesForRequirement(params: {
   }
 
   const enrichedMatches: CandidateMatch[] = [];
-  const updatesToSync: Array<{
-    id: string;
-    skill_score: number;
-    experience_score: number;
-    computed_score: number;
-    matched_skills: string[];
-    unproven_skills: string[];
-    experience_note: string;
-    evidence: Record<string, unknown>;
-  }> = [];
-
   for (const candidate of candidateMap.values()) {
     const existing = existingByCandidateId.get(candidate.id);
-    const fineTuned = computeFineTunedCandidateMatch(requirement, candidate, existing);
-
-    const evidencePayload: Record<string, unknown> = {
-      ...(existing?.evidence || {}),
-      engine: 'v2.2-4d-weighted',
-      formula: '0.40*S + 0.25*E + 0.20*D + 0.15*N',
-      skill_score: fineTuned.skill_score,
-      experience_score: fineTuned.experience_score,
-      domain_score: fineTuned.domain_score,
-      seniority_score: fineTuned.seniority_score,
-      dimensions: fineTuned.dimensions,
-    };
+    const calculatedAt = Date.parse(existing?.calculated_at || '');
+    if (existing?.engine_version === 'v2.2-4d-weighted' &&
+        calculatedAt >= Date.parse(candidate.updated_at) && calculatedAt >= Date.parse(requirement.updated_at)) {
+      enrichedMatches.push({
+        ...existing,
+        domain_score: Number(existing.evidence?.domain_score ?? 0),
+        seniority_score: Number(existing.evidence?.seniority_score ?? 0),
+        candidates: candidate,
+        requirements: normalizedRequirement,
+      });
+      continue;
+    }
+    const fineTuned = computeFineTunedCandidateMatch(normalizedRequirement, candidate, existing);
+    const evidencePayload = candidateMatchEvidence(fineTuned, existing?.evidence);
 
     const matchRecord: CandidateMatch = {
       id: existing?.id || `${requirement.id}_${candidate.id}`,
@@ -555,51 +545,10 @@ export async function fetchMatchesForRequirement(params: {
       overridden_by: existing?.overridden_by ?? null,
       overridden_at: existing?.overridden_at ?? null,
       candidates: candidate,
-      requirements: requirement,
+      requirements: normalizedRequirement,
     };
 
     enrichedMatches.push(matchRecord);
-
-    if (
-      existing?.id &&
-      (existing.computed_score !== fineTuned.computed_score ||
-        existing.skill_score !== fineTuned.skill_score ||
-        (existing.evidence as Record<string, unknown> | null)?.domain_score !==
-          fineTuned.domain_score ||
-        JSON.stringify(existing.matched_skills) !== JSON.stringify(fineTuned.matched_skills) ||
-        JSON.stringify(existing.unproven_skills) !== JSON.stringify(fineTuned.unproven_skills))
-    ) {
-      updatesToSync.push({
-        id: existing.id,
-        skill_score: fineTuned.skill_score,
-        experience_score: fineTuned.experience_score,
-        computed_score: fineTuned.computed_score,
-        matched_skills: fineTuned.matched_skills,
-        unproven_skills: fineTuned.unproven_skills,
-        experience_note: fineTuned.experience_note,
-        evidence: evidencePayload,
-      });
-    }
-  }
-
-  if (!previewOrgId && updatesToSync.length > 0) {
-    void Promise.allSettled(
-      updatesToSync.map((u) =>
-        supabase
-          .from('candidate_matches')
-          .update({
-            skill_score: u.skill_score,
-            experience_score: u.experience_score,
-            computed_score: u.computed_score,
-            matched_skills: u.matched_skills,
-            unproven_skills: u.unproven_skills,
-            experience_note: u.experience_note,
-            evidence: u.evidence,
-            engine_version: 'v2.2-4d-weighted',
-          })
-          .eq('id', u.id)
-      )
-    );
   }
 
   enrichedMatches.sort((a, b) => {
@@ -610,12 +559,9 @@ export async function fetchMatchesForRequirement(params: {
 
   // Show only genuine matches (>= 70% and at least one resume skill found in the JD);
   // manually overridden scores are always kept.
-  const qualified = enrichedMatches.filter(
-    (m) =>
-      m.override_score != null ||
-      (m.final_score >= 70 && (m.matched_skills?.length ?? 0) > 0)
-  );
+  const qualified = enrichedMatches.filter(isQualifiedCandidateMatch);
 
+  signal.throwIfAborted();
   return {
     data: qualified.slice(from, to),
     count: qualified.length,
@@ -790,33 +736,35 @@ export async function overrideMatchScore(params: {
   if (error) throw error;
 }
 
-export async function recomputeRequirementMatches(requirementId: string): Promise<void> {
-  // First normalize any compound skill paragraphs on the requirement into atomic skills
-  const { data: reqData } = await supabase
-    .from('requirements')
-    .select('id, skills')
-    .eq('id', requirementId)
-    .maybeSingle();
+export async function recomputeRequirementMatches(
+  requirementId: string,
+  onProgress?: (processed: number) => void,
+  signal?: AbortSignal,
+): Promise<{ processed: number; qualified: number }> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (!data.session) throw new Error('Sign in to recompute matches.');
 
-  if (reqData && Array.isArray(reqData.skills)) {
-    const atomic = decomposeCompoundSkills(reqData.skills);
-    if (atomic.length > 0 && JSON.stringify(atomic) !== JSON.stringify(reqData.skills)) {
-      await supabase
-        .from('requirements')
-        .update({ skills: atomic })
-        .eq('id', requirementId);
+  let after: string | null = null;
+  let processed = 0;
+  let qualified = 0;
+  for (;;) {
+    const timeout = AbortSignal.timeout(25_000);
+    const response: Response = await fetch(`/api/admin/requirements/${encodeURIComponent(requirementId)}/recompute-matches`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${data.session.access_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ after }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    const batch = await response.json().catch(() => null);
+    if (!response.ok || !batch || typeof batch.processed !== 'number' || typeof batch.qualified !== 'number' ||
+        (batch.next !== null && (typeof batch.next !== 'string' || batch.next === after || batch.processed === 0))) {
+      throw new Error(batch?.error || 'The match batch could not be saved.');
     }
+    processed += batch.processed;
+    qualified += batch.qualified;
+    onProgress?.(processed);
+    if (!batch.next) return { processed, qualified };
+    after = batch.next;
   }
-
-  const { error } = await supabase.rpc('recompute_matches', {
-    p_requirement_id: requirementId,
-  });
-  if (error) {
-    // Even if RPC warns/errors (e.g. requirement still in draft), fetchMatchesForRequirement
-    // computes and populates fine-tuned matches for all candidates.
-    console.warn('recompute_matches RPC notice:', error.message);
-  }
-
-  // Trigger fine-tuned match calculation & sync
-  await fetchMatchesForRequirement({ requirementId, page: 1, pageSize: 100 });
 }

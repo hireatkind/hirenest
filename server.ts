@@ -6,7 +6,7 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import dotenv from 'dotenv';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { computeFineTunedCandidateMatch, decomposeCompoundSkills } from './src/lib/matchingEngine';
+import { candidateMatchEvidence, computeFineTunedCandidateMatch, decomposeCompoundSkills, isQualifiedCandidateMatch } from './src/lib/matchingEngine';
 import { isSubmissionApprovedForClientVisibility } from './src/lib/offerOnboarding';
 import { matchesVendorCapabilities } from './src/lib/vendorRequirementEligibility';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -2715,6 +2715,95 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     });
 
     res.status(decision.allowed ? 200 : 403).json(decision);
+  });
+
+  app.post('/api/admin/requirements/:id/recompute-matches', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = await authenticateStaffingCaller(req, { strict: true });
+    if (!auth.ok || (auth.role !== 'admin' && auth.role !== 'recruiter')) {
+      res.status(auth.ok ? 403 : auth.status).json({ error: 'HireNest staff access required.' });
+      return;
+    }
+
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    const id = String(req.params.id);
+    const after = req.body?.after ?? null;
+    if (!uuid.test(id) || (after !== null && (typeof after !== 'string' || !uuid.test(after)))) {
+      res.status(400).json({ error: 'Invalid requirement or candidate cursor.' });
+      return;
+    }
+
+    const admin = getSupabaseAdmin();
+    if (!admin) {
+      res.status(503).json({ error: 'Matching is temporarily unavailable.' });
+      return;
+    }
+
+    const batchSize = 25;
+    const signal = AbortSignal.timeout(20_000);
+    try {
+      const { data: requirementData, error: requirementError } = await admin.from('requirements')
+        .select('*').eq('id', id).abortSignal(signal).maybeSingle();
+      if (requirementError) throw requirementError;
+      const requirement = requirementData as Requirement | null;
+      if (!requirement || isRequirementSoftDeleted(requirement) || enterpriseStore.deletedRequirements[id]?.isDeleted) {
+        res.status(404).json({ error: 'Requirement not found.' });
+        return;
+      }
+      if (requirement.status !== 'open') {
+        res.status(409).json({ error: 'Open the requirement before recomputing matches.' });
+        return;
+      }
+
+      let candidateQuery = admin.from('candidates').select('id, current_title, location, total_experience_years, skills, summary, parsed_data')
+        .order('id').limit(batchSize + 1);
+      if (after) candidateQuery = candidateQuery.gt('id', after);
+      const { data, error } = await candidateQuery.abortSignal(signal).overrideTypes<Candidate[], { merge: false }>();
+      if (error) throw error;
+      const candidates = data.slice(0, batchSize);
+      if (candidates.length === 0) {
+        res.json({ processed: 0, qualified: 0, next: null });
+        return;
+      }
+
+      const { data: previous, error: previousError } = await admin.from('candidate_matches')
+        .select('candidate_id, override_score, evidence').eq('requirement_id', id)
+        .in('candidate_id', candidates.map(candidate => candidate.id)).abortSignal(signal);
+      if (previousError) throw previousError;
+      const previousByCandidate = new Map(previous.map(row => [row.candidate_id, row]));
+      const normalized = { ...requirement, skills: decomposeCompoundSkills(requirement.skills || []) };
+      let qualified = 0;
+      const scores = candidates.map(candidate => {
+        const existing = previousByCandidate.get(candidate.id);
+        const override = existing?.override_score ?? null;
+        const match = computeFineTunedCandidateMatch(normalized, candidate, { override_score: override });
+        if (isQualifiedCandidateMatch({ ...match, override_score: override })) qualified++;
+        return {
+          requirement_id: id, candidate_id: candidate.id,
+          computed_score: match.computed_score, skill_score: match.skill_score, experience_score: match.experience_score,
+          matched_skills: match.matched_skills, unproven_skills: match.unproven_skills, experience_note: match.experience_note,
+          evidence: candidateMatchEvidence(match, existing?.evidence),
+          engine_version: 'v2.2-4d-weighted', calculated_at: new Date().toISOString(),
+        };
+      });
+
+      // Only computed fields are written. Existing manual overrides remain canonical.
+      const { error: saveError } = await admin.from('candidate_matches').upsert(scores, {
+        onConflict: 'requirement_id,candidate_id',
+      }).abortSignal(signal);
+      if (saveError) throw saveError;
+      res.json({
+        processed: candidates.length, qualified,
+        next: data.length > batchSize ? candidates[candidates.length - 1].id : null,
+      });
+    } catch (error) {
+      const dbCode = (error as { code?: string })?.code;
+      if (signal.aborted || dbCode === '57014') {
+        res.status(503).json({ error: 'A match batch timed out. Retry recompute to finish updating the matches.' });
+      } else {
+        res.status(500).json({ error: 'Could not save the recomputed matches.' });
+      }
+    }
   });
 
   async function requireSharedClientSubmission(req: express.Request, res: express.Response, next: express.NextFunction) {

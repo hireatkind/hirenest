@@ -1406,3 +1406,27 @@ export function computeFineTunedCandidateMatch(
     },
   };
 }
+
+export function candidateMatchEvidence(
+  match: ReturnType<typeof computeFineTunedCandidateMatch>,
+  previous?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  return {
+    ...previous,
+    engine: 'v2.2-4d-weighted',
+    formula: '0.40*S + 0.25*E + 0.20*D + 0.15*N',
+    skill_score: match.skill_score,
+    experience_score: match.experience_score,
+    domain_score: match.domain_score,
+    seniority_score: match.seniority_score,
+    dimensions: match.dimensions,
+  };
+}
+
+export function isQualifiedCandidateMatch(match: {
+  override_score: number | null;
+  final_score: number;
+  matched_skills: string[];
+}): boolean {
+  return match.override_score != null || (match.final_score >= 70 && match.matched_skills.length > 0);
+}

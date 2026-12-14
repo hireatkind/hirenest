@@ -10,7 +10,7 @@ import {
   hasBgvRequired,
   type RequirementCategoryFilterValue,
 } from '../../components/domain/RequirementRibbon';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { differenceInDays, parseISO } from 'date-fns';
@@ -1180,10 +1180,11 @@ export const HqRequirementDetailPage: React.FC = () => {
       fetchOrganizations({ type: 'vendor', status: 'approved', page: 1, pageSize: 100 }),
   });
 
-  const { data: matchesData, isLoading: matchesLoading } = useQuery({
+  const { data: matchesData, isLoading: matchesLoading, error: matchesError, refetch: reloadMatches } = useQuery({
     queryKey: ['requirement_matches', id, matchesPage],
-    queryFn: () => fetchMatchesForRequirement({ requirementId: id!, page: matchesPage }),
+    queryFn: ({ signal }) => fetchMatchesForRequirement({ requirementId: id!, page: matchesPage, signal }),
     enabled: Boolean(id),
+    retry: 0,
   });
 
   const matchCandidateIds = (matchesData?.data || []).map((m) => m.candidate_id);
@@ -1193,6 +1194,15 @@ export const HqRequirementDetailPage: React.FC = () => {
     enabled: Boolean(id) && matchCandidateIds.length > 0,
   });
   const [reusableOnly, setReusableOnly] = useState(false);
+  const [recomputeProgress, setRecomputeProgress] = useState<number | null>(null);
+  const recomputeRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setRecomputeProgress(null);
+    return () => {
+      recomputeRequest.current?.abort();
+      recomputeRequest.current = null;
+    };
+  }, [id]);
 
   const { data: submissionsData } = useQuery({
     queryKey: ['requirement_submissions', id],
@@ -1350,19 +1360,33 @@ export const HqRequirementDetailPage: React.FC = () => {
   };
 
   const handleRecomputeMatches = async () => {
+    if (recomputeRequest.current || req.status !== 'open') return;
+    const request = new AbortController();
+    recomputeRequest.current = request;
+    setRecomputeProgress(0);
+    setActiveTab('matches');
+    setMatchesPage(1);
     try {
-      await recomputeRequirementMatches(req.id);
+      const result = await recomputeRequirementMatches(req.id, setRecomputeProgress, request.signal);
       toast({
         title: 'Matches recomputed',
+        description: `${result.qualified} qualified matches from ${result.processed} candidates.`,
         tone: 'success',
       });
-      refreshAll();
     } catch (err) {
+      if (request.signal.aborted) return;
       toast({
         title: 'Recompute failed',
         description: mapSupabaseError(err),
         tone: 'error',
       });
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['requirement_matches', id] });
+      void queryClient.invalidateQueries({ queryKey: ['match_candidate_history', id] });
+      if (recomputeRequest.current === request) {
+        recomputeRequest.current = null;
+        setRecomputeProgress(null);
+      }
     }
   };
 
@@ -1549,7 +1573,8 @@ export const HqRequirementDetailPage: React.FC = () => {
               <RefreshCw className="h-3.5 w-3.5" />
               Publish &amp; share with vendors
             </Button>
-            <Button size="sm" variant="outline" onClick={handleRecomputeMatches}>
+            <Button size="sm" variant="outline" onClick={handleRecomputeMatches}
+              loading={recomputeProgress !== null} disabled={req.status !== 'open'}>
               <RefreshCw className="h-3.5 w-3.5" />
               Recompute matches
             </Button>
@@ -2057,13 +2082,21 @@ export const HqRequirementDetailPage: React.FC = () => {
           {/* TAB 4: MATCHES (Requirement -> Candidates) */}
           {activeTab === 'matches' && (
             <div className="space-y-4">
+              {recomputeProgress !== null && (
+                <p role="status" className="text-sm text-[var(--text-secondary)]">
+                  Recomputing matches · {recomputeProgress} candidates checked
+                </p>
+              )}
               {matchesLoading ? (
                 <TableSkeleton rows={5} cols={6} />
+              ) : matchesError ? (
+                <EmptyState title="Could not load matches" description={mapSupabaseError(matchesError)}
+                  actionLabel="Retry" onAction={() => void reloadMatches()} />
               ) : !matchesData?.data.length ? (
                 <EmptyState
                   title="No potential matches computed yet"
                   description="Ensure the requirement is open and recompute matches to run the deterministic engine."
-                  actionLabel="Recompute matches"
+                  actionLabel={req.status === 'open' && recomputeProgress === null ? 'Recompute matches' : undefined}
                   onAction={handleRecomputeMatches}
                 />
               ) : (
