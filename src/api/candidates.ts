@@ -281,11 +281,19 @@ export async function uploadCandidateResume(
   if (authError || !authData.user) throw authError || new Error('Sign in to upload evidence.');
   const { data: actor, error: actorError } = await supabase
     .from('profiles')
-    .select('role')
+    .select('role, organizations:org_id(strategic_partner_enabled)')
     .eq('id', authData.user.id)
     .single();
   if (actorError) throw actorError;
-  const isCandidate = actor.role === 'candidate';
+  const organizations = actor.organizations;
+  const organization = Array.isArray(organizations) ? organizations[0] : organizations;
+  let actorRole: string = actor.role;
+  if (organization?.strategic_partner_enabled) {
+    const { data: access, error } = await supabase.rpc('get_partner_workspace_access');
+    if (error || !access?.active_role) throw error || new Error('Workspace access is not approved.');
+    actorRole = access.active_role;
+  }
+  const isCandidate = actorRole === 'candidate';
   const candidateAuthorized = isCandidate || options.batchAuthorizationConfirmed === true ||
     (typeof window !== 'undefined' && window.confirm(
       'Confirm that this resume was provided by the candidate or that the candidate authorised you to upload it.'
@@ -296,8 +304,8 @@ export async function uploadCandidateResume(
   }
 
   const sourceChannel = isCandidate ? 'candidate_portal'
-    : actor.role?.startsWith('vendor') ? 'vendor_portal'
-      : actor.role === 'admin' || actor.role === 'hq_admin' ? 'admin_portal'
+    : actorRole.startsWith('vendor_') ? 'vendor_portal'
+      : actorRole === 'admin' || actorRole === 'hq_admin' ? 'admin_portal'
         : 'recruiter_portal';
   const { error: registerError } = await supabase.rpc('register_candidate_evidence_document', {
     p_candidate_id: candidateId,

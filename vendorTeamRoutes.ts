@@ -1,5 +1,6 @@
 import type express from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { matchesVendorCapabilities } from './src/lib/vendorRequirementEligibility';
 import { sendInviteEmailViaResend } from './emailService';
 
 function escapeHtml(value: string): string {
@@ -56,6 +57,7 @@ export function registerVendorTeamRoutes(app: express.Express, deps: Deps): void
       admin, userId: auth.userId, orgId: auth.orgId,
       domain: typeof data.domain === 'string' ? data.domain : null,
       memberIds: data.member_ids as string[],
+      memberRoles: (data.member_roles || {}) as Record<string, VendorRole>,
     };
   }
 
@@ -80,13 +82,18 @@ export function registerVendorTeamRoutes(app: express.Express, deps: Deps): void
       .select('id, full_name, email, phone, role, status, created_at')
       .eq('org_id', ctx.orgId)
       .in('id', ctx.memberIds)
-      .in('role', [...VENDOR_ROLES])
       .order('created_at', { ascending: true });
     if (error) {
       res.status(500).json({ error: error.message });
       return;
     }
-    res.set('Cache-Control', 'private, no-store').json({ members: data || [], currentUserId: ctx.userId, agencyEmailDomain: ctx.domain });
+    res.set('Cache-Control', 'private, no-store').json({
+      members: (data || []).flatMap(member => {
+        const role = ctx.memberRoles[member.id] ?? member.role;
+        return isVendorRole(role) ? [{ ...member, role, dualWorkspace: member.role !== role }] : [];
+      }),
+      currentUserId: ctx.userId, agencyEmailDomain: ctx.domain,
+    });
   });
 
   app.post('/api/vendor/team', async (req, res) => {
@@ -242,8 +249,7 @@ export function registerVendorTeamRoutes(app: express.Express, deps: Deps): void
     res.json({ ok: true, emailSent });
   });
 
-  // Self-service share: a vendor who can SEE an open requirement in their workspace may submit to it.
-  // Creates the missing share row (never re-creates one HQ deliberately revoked).
+  // Confirm that an open requirement has an active canonical vendor share.
   app.post('/api/vendor/requirements/:id/ensure-share', async (req, res) => {
     const auth = await deps.authenticate(req, { strict: true });
     if (!auth.ok) {
@@ -259,19 +265,23 @@ export function registerVendorTeamRoutes(app: express.Express, deps: Deps): void
       res.status(503).json({ error: 'Service unavailable.' });
       return;
     }
-    const { data: org } = await admin.from('organizations').select('status, type').eq('id', auth.orgId).maybeSingle();
-    if (!org || org.type !== 'vendor' || org.status !== 'approved') {
+    const { data: org } = await admin.from('organizations').select('status, type, strategic_partner_enabled, staffing_capabilities, engagement_models').eq('id', auth.orgId).maybeSingle();
+    if (!org || (org.type !== 'vendor' && !org.strategic_partner_enabled) || org.status !== 'approved') {
       res.status(403).json({ error: 'Your agency is not approved yet.' });
       return;
     }
     const reqId = req.params.id;
     const { data: r } = await admin
       .from('requirements')
-      .select('id, status, submission_sla_hours')
+      .select('id, status, client_org_id, currency, employment_type')
       .eq('id', reqId)
       .maybeSingle();
     if (!r || r.status !== 'open') {
       res.status(404).json({ error: 'This requirement is not open for submissions.' });
+      return;
+    }
+    if (r.client_org_id === auth.orgId || !matchesVendorCapabilities(r, org)) {
+      res.status(403).json({ error: 'This requirement is unavailable in your vendor workspace.' });
       return;
     }
     const { data: existing } = await admin
@@ -288,25 +298,6 @@ export function registerVendorTeamRoutes(app: express.Express, deps: Deps): void
       res.json({ ok: true, created: false });
       return;
     }
-    const hours = Number(r.submission_sla_hours) > 0 ? Number(r.submission_sla_hours) : 48;
-    const now = Date.now();
-    const { error } = await admin.from('requirement_vendor_shares').insert({
-      requirement_id: reqId,
-      vendor_org_id: auth.orgId,
-      shared_by: auth.userId,
-      shared_at: new Date(now).toISOString(),
-      due_at: new Date(now + hours * 3600_000).toISOString(),
-    });
-    if (error) {
-      res.status(400).json({ error: error.message });
-      return;
-    }
-    await admin.from('access_audit_log').insert({
-      actor_id: auth.userId,
-      actor_role: auth.role,
-      action: 'vendor_self_share',
-      after: { requirement_id: reqId, vendor_org_id: auth.orgId },
-    });
-    res.json({ ok: true, created: true });
+    res.status(403).json({ error: 'This requirement has not been shared with your agency.' });
   });
 }

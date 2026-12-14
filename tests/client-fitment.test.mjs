@@ -22,6 +22,7 @@ test('shared fitment and resume are scoped to the selected client submission', a
   const realInterval = globalThis.setInterval;
   let server;
   let shared = true;
+  let partnerRole = 'vendor_admin';
   let exactQueries = 0;
   let signed = 0;
   let revoked = false;
@@ -34,7 +35,15 @@ test('shared fitment and resume are scoped to the selected client submission', a
     switch (url.pathname) {
       case '/auth/v1/user':
         return Response.json({ id: bearer });
+      case '/rest/v1/rpc/get_partner_workspace_access':
+        assert.equal(bearer,'partner');
+        return Response.json({ active_role: partnerRole, primary_role: 'vendor_admin', secondary_role: 'client_manager' });
+      case '/rest/v1/organizations':
+        assert.equal(bearer,'partner');
+        return Response.json({ id: 'mapout' });
       case '/rest/v1/profiles':
+        if (bearer === 'partner') return Response.json({ id: bearer, status: 'active', role: 'vendor_admin',
+          org_id: 'mapout', organizations: { type: 'vendor', strategic_partner_enabled: true } });
         return Response.json({ id: bearer, status: 'active',
           role: bearer === 'hq' ? 'admin' : 'client_manager', org_id: bearer === 'hq' ? 'hq-org' : 'mapout' });
       case '/rest/v1/submissions':
@@ -86,6 +95,12 @@ test('shared fitment and resume are scoped to the selected client submission', a
     shared = false;
     assert.equal((await load('client')).status, 404);
     assert.equal(exactQueries, 2);
+    shared = true;
+    assert.equal((await load('partner')).status, 403);
+    partnerRole = 'client_manager';
+    assert.equal((await load('partner')).status, 200);
+    assert.equal((await load('partner', 'other-client')).status, 403);
+    shared = false;
 
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-key';
     const resume = (identity, org = 'mapout') => fetch(base.replace('/fitment', '/resume') + `?clientOrgId=${org}`, {

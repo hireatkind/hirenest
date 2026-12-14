@@ -14,6 +14,7 @@ interface Member {
   role: 'vendor_admin' | 'vendor_recruiter';
   status: 'active' | 'suspended' | string;
   created_at: string;
+  dualWorkspace?: boolean;
 }
 
 const ROLE_LABEL: Record<Member['role'], string> = {
@@ -125,7 +126,7 @@ export const VendorTeamPage: React.FC = () => {
                     </td>
                     <td className="text-[var(--text-secondary)]">{m.email || '—'}</td>
                     <td>
-                      {isSelf ? (
+                      {isSelf || m.dualWorkspace ? (
                         <Badge tone="neutral">{ROLE_LABEL[m.role]}</Badge>
                       ) : (
                         <div className="w-44">
@@ -146,7 +147,7 @@ export const VendorTeamPage: React.FC = () => {
                       </Badge>
                     </td>
                     <td className="text-right">
-                      {!isSelf && (
+                      {!isSelf && !m.dualWorkspace && (
                         <div className="flex items-center justify-end gap-2">
                           {m.status === 'active' && <Button
                             size="sm"

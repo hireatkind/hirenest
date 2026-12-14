@@ -1,3 +1,4 @@
+import { StrategicPartnerSettings } from '../../components/domain/StrategicPartnerSettings';
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
 import { RegistrationReviewDetails } from '../../components/domain/RegistrationReviewDetails';
 import React, { useState, useMemo } from 'react';
@@ -1646,6 +1647,8 @@ export const AdminOrganizationDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { startImpersonating } = useAuth();
   const navigate = useNavigate();
+  const [requirementsPage, setRequirementsPage] = useState(1);
+  const [submissionsPage, setSubmissionsPage] = useState(1);
 
   const { data: org, isLoading } = useQuery({
     queryKey: ['organization_detail', id],
@@ -1671,27 +1674,27 @@ export const AdminOrganizationDetailPage: React.FC = () => {
   });
 
   const { data: reqsData } = useQuery({
-    queryKey: ['org_requirements', id],
-    queryFn: () => fetchRequirements({ clientOrgId: id!, page: 1 }),
-    enabled: Boolean(id && org?.type === 'client'),
+    queryKey: ['org_requirements', id, requirementsPage],
+    queryFn: () => fetchRequirements({ clientOrgId: id!, page: requirementsPage }),
+    enabled: Boolean(id && (org?.type === 'client' || org?.strategic_partner_enabled)),
   });
 
   const { data: vendorCandidates } = useQuery({
     queryKey: ['org_vendor_candidates', id],
     queryFn: () => fetchCandidates({ ownerVendorOrgId: id!, page: 1 }),
-    enabled: Boolean(id && org?.type === 'vendor'),
+    enabled: Boolean(id && (org?.type === 'vendor' || org?.strategic_partner_enabled)),
   });
 
   const { data: vendorSubmissions } = useQuery({
-    queryKey: ['org_vendor_submissions', id],
-    queryFn: () => fetchSubmissions({ vendorOrgId: id!, page: 1 }),
-    enabled: Boolean(id && org?.type === 'vendor'),
+    queryKey: ['org_vendor_submissions', id, submissionsPage],
+    queryFn: () => fetchSubmissions({ vendorOrgId: id!, page: submissionsPage }),
+    enabled: Boolean(id && (org?.type === 'vendor' || org?.strategic_partner_enabled)),
   });
 
   const { data: vendorPerf } = useQuery({
     queryKey: ['vendor_performance', id],
     queryFn: () => getVendorPerformanceRpc(id!),
-    enabled: Boolean(id && org?.type === 'vendor'),
+    enabled: Boolean(id && (org?.type === 'vendor' || org?.strategic_partner_enabled)),
   });
 
   if (isLoading || !org) {
@@ -1738,7 +1741,10 @@ export const AdminOrganizationDetailPage: React.FC = () => {
         }
       />
 
-      {org.type !== 'internal' && <OrganizationOnboardingPanel orgId={org.id} isAdmin />}
+      {org.type !== 'internal' && <>
+        <StrategicPartnerSettings organization={org} />
+        <OrganizationOnboardingPanel orgId={org.id} isAdmin />
+      </>}
 
       {org.type === 'vendor' && vendorPerf && <section className="space-y-3"><h2 className="font-semibold">Vendor performance</h2><VendorPerformancePanel performance={vendorPerf} /></section>}
       <section className="grid gap-3 sm:grid-cols-2 rounded-lg border border-[var(--border)] p-4">
@@ -1746,7 +1752,7 @@ export const AdminOrganizationDetailPage: React.FC = () => {
       </section>
       <OrganizationTeam orgId={org.id} internal={org.type==='internal'} />
 
-      {org.type === 'client' && (
+      {(org.type === 'client' || org.strategic_partner_enabled) && (
         <section className="space-y-2">
           <h3 className="text-[12px] leading-[16px] font-medium uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
             Client requirements ({reqsData?.count || 0})
@@ -1788,10 +1794,11 @@ export const AdminOrganizationDetailPage: React.FC = () => {
               </table>
             </div>
           )}
+          {reqsData && reqsData.count > 25 && <Pagination page={requirementsPage} totalCount={reqsData.count} onPageChange={setRequirementsPage} />}
         </section>
       )}
 
-      {org.type === 'vendor' && (
+      {(org.type === 'vendor' || org.strategic_partner_enabled) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           <section className="space-y-2">
             <h3 className="text-[12px] leading-[16px] font-medium uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
@@ -1847,6 +1854,7 @@ export const AdminOrganizationDetailPage: React.FC = () => {
                 ))}
               </div>
             )}
+            {vendorSubmissions && vendorSubmissions.count > 25 && <Pagination page={submissionsPage} totalCount={vendorSubmissions.count} onPageChange={setSubmissionsPage} />}
           </section>
         </div>
       )}

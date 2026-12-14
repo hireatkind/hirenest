@@ -5,7 +5,15 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import type { AppRole, Organization, Profile } from '../types/db';
 import { ORGANIZATION_PREVIEW_KEY } from './organizationPreview';
 
+interface PartnerWorkspaceAccess {
+  active_role: AppRole | null;
+  primary_role: AppRole;
+  secondary_role: AppRole | null;
+}
+
 interface AuthContextValue {
+  partnerWorkspaceRoles: AppRole[];
+  switchPartnerWorkspace: (role: AppRole) => Promise<void>;
   session: Session | null;
   user: User | null;
   profile: Profile | null;
@@ -47,6 +55,7 @@ export function getHomeRouteForRole(role: AppRole | null | undefined, status?: s
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const queryClient = useQueryClient();
   const [session, setSession] = useState<Session | null>(null);
+  const [workspace, setWorkspace] = useState<PartnerWorkspaceAccess | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
@@ -105,9 +114,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
+      const { data: access, error: accessError } = typedOrg?.strategic_partner_enabled
+        ? await supabase.rpc('get_partner_workspace_access')
+        : { data: null, error: null };
+      if (accessError) throw accessError;
+      setWorkspace(access as PartnerWorkspaceAccess | null);
       setProfile(typedProfile);
       setOrganization(typedOrg);
     } catch {
+      setWorkspace(null);
       setProfile(null);
       setOrganization(null);
     }
@@ -136,6 +151,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!mounted) return;
       setSession(currentSession);
       if (event === 'SIGNED_OUT' || !currentSession?.user) {
+        setWorkspace(null);
         setProfile(null);
         setOrganization(null);
         queryClient.clear(); // Section 10: Clear in-memory TanStack Query cache on sign-out
@@ -157,6 +173,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await loadProfileAndOrg(session.user.id, session.access_token);
     }
   }, [session?.user?.id, session?.access_token, loadProfileAndOrg]);
+
+  const switchPartnerWorkspace = useCallback(async (target: AppRole) => {
+    const { data, error } = await supabase.rpc('switch_partner_workspace', { p_role: target });
+    if (error) throw error;
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    setWorkspace(data as PartnerWorkspaceAccess);
+  }, [queryClient]);
 
   const startImpersonating = useCallback(
     (targetOrg: Organization) => {
@@ -186,6 +210,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     queryClient.clear();
     await supabase.auth.signOut();
     setSession(null);
+    setWorkspace(null);
     setProfile(null);
     setOrganization(null);
   }, [queryClient, stopImpersonating]);
@@ -205,7 +230,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : profile.role,
         org_id: impersonatedOrg.id,
       }
-    : profile;
+    : profile && workspace
+      ? workspace.active_role ? { ...profile, role: workspace.active_role } : { ...profile, status: 'suspended' }
+      : profile;
 
   const effectiveOrganization: Organization | null = isImpersonating && impersonatedOrg
     ? impersonatedOrg
@@ -216,6 +243,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   return (
     <AuthContext.Provider
       value={{
+        partnerWorkspaceRoles: !isImpersonating && workspace?.secondary_role
+          ? [workspace.primary_role, workspace.secondary_role] : [],
+        switchPartnerWorkspace,
         session,
         user: session?.user ?? null,
         profile: effectiveProfile,

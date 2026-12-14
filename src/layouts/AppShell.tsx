@@ -66,7 +66,7 @@ interface NavGroup {
 }
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { profile, organization, signOut, isImpersonating, stopImpersonating } = useAuth();
+  const { profile, organization, signOut, isImpersonating, stopImpersonating, partnerWorkspaceRoles, switchPartnerWorkspace } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -74,6 +74,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [switchError, setSwitchError] = useState('');
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   // Time-on-platform heartbeat: one ping per minute while the tab is visible.
   useEffect(() => {
@@ -289,6 +291,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           { label: 'AI workforce', to: `${basePrefix}/ai-workforce` },
           { label: 'Vendor requirement access', to: `${basePrefix}/vendor-capabilities` },
           { label: 'Requirements', to: `${basePrefix}/requirements`, icon: Briefcase },
+          ...(role === 'admin' ? [{ label: 'Acknowledged requirements', to: '/admin/acknowledged-requirements' }] : []),
           { label: 'Candidates', to: `${basePrefix}/candidates`, icon: Users },
           { label: 'Submissions', to: `${basePrefix}/submissions`, icon: GitPullRequest },
           {
@@ -805,6 +808,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">{profile?.full_name}</div>
                     <div className="text-[12px] text-[var(--text-tertiary)] truncate">{ROLE_LABELS[role]}</div>
                   </div>
+                  {partnerWorkspaceRoles.map(workspaceRole => {
+                    const clientView = workspaceRole.startsWith('client_');
+                    return <button
+                      key={workspaceRole} type="button"
+                      disabled={workspaceRole === role || switchingWorkspace}
+                      className="w-full px-3 py-2 text-left text-[13px] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                      onClick={async () => {
+                        setSwitchingWorkspace(true);
+                        setSwitchError('');
+                        try {
+                          await switchPartnerWorkspace(workspaceRole);
+                          setProfileOpen(false);
+                          navigate(clientView ? '/client' : '/vendor', { replace: true });
+                        } catch {
+                          setSwitchError('Could not switch workspaces. Check your assigned permissions.');
+                        } finally {
+                          setSwitchingWorkspace(false);
+                        }
+                      }}
+                    >{clientView ? 'Client workspace' : 'Vendor workspace'}</button>;
+                  })}
+                  {switchError && <p role="alert" className="px-3 py-2 text-xs">{switchError}</p>}
                   <button
                     type="button"
                     onClick={() => void handleSignOut('/signin')}

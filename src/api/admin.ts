@@ -102,7 +102,11 @@ export async function fetchOrganizations(params: {
     .order('created_at', { ascending: false })
     .range(from, to);
 
-  if (params.type) query = query.eq('type', params.type);
+  if (params.type === 'client' || params.type === 'vendor') {
+    query = query.or(`type.eq.${params.type},strategic_partner_enabled.eq.true`);
+  } else if (params.type) {
+    query = query.eq('type', params.type);
+  }
   if (params.status) query = query.eq('status', params.status);
   if (params.search?.trim()) {
     query = query.ilike('name', `%${params.search.trim()}%`);

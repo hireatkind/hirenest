@@ -16,8 +16,6 @@ import { sendNotificationEmailViaSmtp } from './emailService';
  */
 
 const APP_URL = () => process.env.APP_BASE_URL || 'https://os.hirenestworkforce.com';
-const SLA_WINDOW_MIN = 120; // vendor SLA after acknowledging a requirement
-const SLA_WARN_MIN = 30; // warn when this many minutes remain
 const MIN_MATCH = 70;
 
 export async function sendEmailResult(
@@ -130,47 +128,6 @@ async function staffUsers(admin: SupabaseClient, roles: string[] = ['admin', 're
   }
 
   return Array.from(map.values());
-}
-
-/** Run every ~10 min: warn vendors with <=30 min left of their 2h SLA and no submission yet. */
-export async function runSlaAlerts(admin: SupabaseClient): Promise<{ warned: number }> {
-  const now = Date.now();
-  const from = new Date(now - SLA_WINDOW_MIN * 60_000).toISOString();
-  const to = new Date(now - (SLA_WINDOW_MIN - SLA_WARN_MIN) * 60_000).toISOString();
-  const { data: shares } = await admin
-    .from('requirement_vendor_shares')
-    .select('id, requirement_id, vendor_org_id, acknowledged_at, requirements:requirement_id(title, status)')
-    .gte('acknowledged_at', from)
-    .lte('acknowledged_at', to);
-
-  let warned = 0;
-  for (const s of (shares || []) as unknown as Array<{
-    id: string;
-    requirement_id: string;
-    vendor_org_id: string;
-    acknowledged_at: string;
-    requirements: { title: string; status: string } | null;
-  }>) {
-    if (s.requirements?.status !== 'open') continue;
-    const { count } = await admin
-      .from('submissions')
-      .select('id', { count: 'exact', head: true })
-      .eq('requirement_id', s.requirement_id)
-      .eq('vendor_org_id', s.vendor_org_id);
-    if ((count || 0) > 0) continue;
-    if (!(await claim(admin, `sla30:${s.id}`))) continue;
-    const minsLeft = Math.max(
-      0,
-      Math.round(SLA_WINDOW_MIN - (now - new Date(s.acknowledged_at).getTime()) / 60_000)
-    );
-    warned += await notifyUsers(admin, await orgUsers(admin, s.vendor_org_id), {
-      kind: 'sla_warning',
-      title: `SLA: ${minsLeft} min left to submit profiles`,
-      body: `You acknowledged "${s.requirements?.title ?? 'a requirement'}". About ${minsLeft} minutes remain of your 2-hour SLA window and no profile has been submitted yet.`,
-      link: `/vendor/requirements/${s.requirement_id}`,
-    });
-  }
-  return { warned };
 }
 
 /** Daily ~10 AM IST: matching-profile digest to vendors + new-match digest to admins. */

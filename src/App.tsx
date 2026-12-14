@@ -1,3 +1,4 @@
+import { AcknowledgedRequirementsPage } from './pages/admin/AcknowledgedRequirementsPage';
 import { VendorCapabilitiesPage } from './pages/shared/VendorCapabilitiesPage';
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useParams, useNavigate } from 'react-router-dom';
@@ -237,6 +238,7 @@ function AppRoutes() {
         <Route path="team" element={<UserTeamManagementPage />} />
         <Route path="my-access" element={<MyAccessPage />} />
         <Route path="requirements" element={<HqRequirementsListPage />} />
+        <Route path="acknowledged-requirements" element={<AcknowledgedRequirementsPage />} />
         <Route path="requirements/:id" element={<HqRequirementDetailPage />} />
         <Route path="candidates" element={<HqCandidatesListPage />} />
         <Route path="candidates/:id" element={<HqCandidateDetailPage />} />

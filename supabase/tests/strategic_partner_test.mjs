@@ -1,0 +1,164 @@
+import { PGlite } from "@electric-sql/pglite";
+import { readFileSync, readdirSync } from "node:fs";
+import assert from "node:assert/strict";
+const db = new PGlite();
+try {
+await db.exec(`
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create role supabase_auth_admin nologin;
+create schema auth;
+create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', raw_app_meta_data jsonb default '{}', email_confirmed_at timestamptz, updated_at timestamptz);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+create function auth.jwt() returns jsonb language sql stable as $$
+  select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb
+$$;
+grant usage on schema auth to anon, authenticated;
+grant execute on function auth.uid() to anon, authenticated;
+create schema storage;
+create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
+alter table storage.objects enable row level security;
+grant usage on schema storage to authenticated;
+grant select, insert, update, delete on storage.objects to authenticated;
+create function storage.foldername(name text) returns text[] language sql immutable as $$
+  select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
+grant execute on function storage.foldername(text) to authenticated;
+`);
+
+const root = new URL('../', import.meta.url);
+for (const file of readdirSync(root)
+  .filter(file => /^\d+_.*\.sql$/.test(file) && !/^(02_|36_|45_)/.test(file) && !file.includes('_seed'))
+  .sort()) {
+  try {
+    await db.exec(readFileSync(new URL(file, root), 'utf8'));
+  } catch (error) {
+    throw new Error(`Applying ${file}: ${error.message}`);
+  }
+}
+
+const q = async (sql, params) => (await db.query(sql, params)).rows;
+const [admin, partner, vendor, clientOnly, partnerVendorOnly, partnerOrg, vendorOrg, otherClient, targetReq,
+  sessionId, otherSession] = Array.from({ length: 11 }, () => crypto.randomUUID());
+
+async function as(user, fn, session = sessionId) {
+  await db.exec('reset role');
+  await q("select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)",
+    [user, JSON.stringify({ session_id: session })]);
+  await db.exec('set role authenticated');
+  try { return await fn(); }
+  finally { await db.exec("reset role;select set_config('request.jwt.claim.sub','',false), set_config('request.jwt.claims','{}',false)"); }
+}
+
+for (const [id, email] of [[admin,'hq@test.example'], [partner,'lead@partner.example'], [vendor,'team@vendor.example'],
+  [clientOnly,'client@partner.example'], [partnerVendorOnly,'recruiter@partner.example']]) {
+  await q('insert into auth.users(id,email) values($1,$2)', [id,email]);
+}
+await q("update profiles set role='admin',status='active',org_id=(select id from organizations where type='internal') where id=$1",[admin]);
+await q(`insert into organizations (id,name,type,status,domain,staffing_capabilities,engagement_models) values
+  ($1,'Partner','client','approved','partner.example',array['IT'],array['FTE']),
+  ($2,'External vendor','vendor','approved','vendor.example',array['IT'],array['FTE']),
+  ($3,'External client','client','approved','other.example',array['IT'],array['FTE'])`, [partnerOrg,vendorOrg,otherClient]);
+await q("update profiles set role='client_manager',status='active',org_id=$2 where id=$1",[partner,partnerOrg]);
+await q("update profiles set role='client_member',status='active',org_id=$2 where id=$1",[clientOnly,partnerOrg]);
+await q("update profiles set role='vendor_admin',status='active',org_id=$2 where id=$1",[vendor,vendorOrg]);
+const access = async () => (await q('select public.get_partner_workspace_access() as access'))[0].access;
+const switchTo = async role => (await q('select public.switch_partner_workspace($1) as access',[role]))[0].access;
+const create = async (name, email, phone) => (await q(
+  `select public.create_candidate_with_employment($1, '{"employment_type":"FTE","currency":"INR","notice_period":"immediate"}') as candidate`,
+  [{p_full_name:name,p_email:email,p_phone:phone,p_current_title:'Data engineer',p_location:'Pune',p_total_experience_years:5,p_skills:['SQL']}],
+))[0].candidate.candidate_id;
+const submit = async (requirement, candidate) =>
+  (await q('select public.submit_candidate($1,$2) as submission', [requirement,candidate]))[0].submission;
+
+await as(clientOnly, async () => {
+  await assert.rejects(switchTo('vendor_admin'), /not approved/);
+  await assert.rejects(q('select public.admin_set_strategic_partner($1,true)', [partnerOrg]), /admin access required/);
+});
+await as(admin, async () => {
+  await q('select public.admin_set_strategic_partner($1,true)', [partnerOrg]);
+  await q("select public.admin_set_partner_member_role($1,$2,'vendor_admin')", [partnerOrg,partner]);
+});
+await q("update profiles set role='vendor_recruiter',status='active',org_id=$2 where id=$1",[partnerVendorOnly,partnerOrg]);
+await as(partnerVendorOnly, async () => {
+  assert.equal((await access()).active_role, 'vendor_recruiter');
+  await assert.rejects(switchTo('client_manager'), /not approved/);
+});
+assert.equal((await q('select count(*)::int as count from organizations where id=$1',[partnerOrg]))[0].count, 1);
+const partnerReq = await as(partner, async () => {
+  const { id } = (await q(`insert into public.requirements(client_org_id,title,description,currency,employment_type)
+    values($1,'Data Engineer','Build and maintain SQL data pipelines.',$2,'full_time') returning id`,
+    [partnerOrg,`INR|map=1:${partnerOrg}|cat=it`]))[0];
+  await q('select public.publish_client_requirement($1)',[id]);
+  return id;
+});
+await as(admin, () => q(`insert into public.requirements(id,client_org_id,title,description,currency,employment_type,created_by)
+  values($1,$2,'Database Engineer','Build SQL data pipelines for clients.',$3,'full_time',$4)`,
+  [targetReq,otherClient,`INR|map=1:${otherClient}|cat=it`,admin]));
+await q("update requirements set status='open',opened_at=now() where id=$1",[targetReq]);
+
+const sourced = await as(vendor, async () => {
+  assert.ok((await q('select id from public.requirements where id=$1',[partnerReq])).length);
+  await q('select public.acknowledge_requirement($1)',[partnerReq]);
+  const candidate = await create('Vendor Candidate','vendor-candidate@test.example','9900000001');
+  const result = await submit(partnerReq,candidate);
+  assert.equal(result.status,'created');
+  return { candidate, submission: result.submission_id };
+});
+
+const [vendorShare] = await q('select id from requirement_vendor_shares where requirement_id=$1 and vendor_org_id=$2',[partnerReq,vendorOrg]);
+await db.exec('set role service_role');
+assert.equal((await q('select public.vendor_reminder_recipient($1) as email',[vendorShare.id]))[0].email,'team@vendor.example');
+await db.exec('reset role');
+await as(clientOnly, async () => {
+  await assert.rejects(q('select public.vendor_reminder_recipient($1)',[vendorShare.id]), /permission denied/);
+});
+
+await as(admin, async () => {
+  await q('select public.share_requirement_with_vendors($1,$2,4)',[targetReq,[partnerOrg]]);
+});
+const partnerCandidate = await as(partner, async () => {
+  assert.equal((await switchTo('vendor_admin')).active_role,'vendor_admin');
+  assert.equal((await q('select id from public.requirements where id=$1',[partnerReq])).length,0);
+  assert.equal((await q('select id from public.requirements where id=$1',[targetReq])).length,1);
+  const candidate = await create('Partner Candidate','partner-candidate@test.example','9900000002');
+  assert.ok(candidate);
+  await assert.rejects(submit(partnerReq,candidate), /not shared|own requirement/);
+  assert.equal((await submit(targetReq,candidate)).status,'created');
+  return candidate;
+});
+await as(partner, async () => assert.equal((await access()).active_role,'client_manager'), otherSession);
+await as(admin, async () => {
+  await assert.rejects(submit(partnerReq,partnerCandidate), /own requirement/);
+});
+await assert.rejects(q(`insert into submissions(requirement_id,candidate_id,source,submitted_by,stage)
+  values($1,$2,'internal',$3,'recruiter_review')`,[partnerReq,partnerCandidate,admin]), /own requirement/);
+await q(`update submissions set shared_with_client_at=now(),stage='client_review' where id=$1`,[sourced.submission]);
+await as(partner, async () => {
+  assert.equal((await switchTo('client_manager')).active_role,'client_manager');
+  assert.equal((await q('select id from submissions where id=$1',[sourced.submission])).length,1);
+  assert.equal((await q('select id from candidates where id=$1',[sourced.candidate])).length,1);
+  assert.equal((await q('select id from candidates where id=$1',[partnerCandidate])).length,0);
+  await assert.rejects(submit(targetReq,partnerCandidate), /FORBIDDEN/);
+  await q("select public.transition_submission($1,'rejected','Client decision')",[sourced.submission]);
+  assert.equal((await q('select stage from submissions where id=$1',[sourced.submission]))[0].stage,'rejected');
+});
+assert.ok((await q("select id from audit_logs where table_name in ('submissions','requirements') and record_id in ($1,$2)",
+  [partnerReq,sourced.submission])).length >= 2);
+await as(partner, async () => {
+  await switchTo('vendor_admin');
+  const team = (await q('select public.organization_team($1) as members',[partnerOrg]))[0].members;
+  assert.deepEqual(new Set(team.map(member => member.id)), new Set([partner,partnerVendorOnly]));
+  await assert.rejects(q('select public.organization_team($1)',[vendorOrg]), /FORBIDDEN/);
+});
+await as(admin, () => q('select public.admin_set_strategic_partner($1,false)',[partnerOrg]));
+await as(partner, async () => {
+  assert.equal((await access()).active_role,'client_manager');
+  await assert.rejects(switchTo('vendor_admin'), /not approved/);
+});
+await as(partnerVendorOnly, async () => assert.equal((await access()).active_role, null));
+console.log('PASS strategic partner publication, tenant isolation, cross-org submission, role switching and revocation');
+} finally {
+  await db.close();
+}

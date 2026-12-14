@@ -89,6 +89,7 @@ export type DuplicateFlagStatus = 'open' | 'resolved';
 // 5.2 Tables (All 21 tables in public schema)
 
 export interface Organization {
+  strategic_partner_enabled?: boolean;
   website?: string | null;
   location?: string | null;
   business_classification?: string | null;

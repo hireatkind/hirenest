@@ -49,7 +49,7 @@ export async function fetchCurrentVendorCapabilities(requireVendor = false): Pro
   if (profile?.status !== 'active' || !orgId) return {};
   const { data, error } = await supabase.from('organizations')
     .select('staffing_capabilities, engagement_models').eq('id', orgId)
-    .eq('type', 'vendor').eq('status', 'approved').maybeSingle();
+    .or('type.eq.vendor,strategic_partner_enabled.eq.true').eq('status', 'approved').maybeSingle();
   if (error) throw error;
   return { ...data, previewOrgId: previewOrgId ?? undefined };
 }
@@ -222,7 +222,7 @@ async function fetchApprovedVendorOrganizationIds(): Promise<string[]> {
   const { data, error } = await supabase
     .from('organizations')
     .select('id')
-    .eq('type', 'vendor')
+    .or('type.eq.vendor,strategic_partner_enabled.eq.true')
     .eq('status', 'approved');
   if (error) throw error;
   return (data || []).map((org) => org.id);
@@ -1166,7 +1166,7 @@ async function verifyClientMappingChange(id: string, nextOrgId: string): Promise
 
   const [destination, shared] = await Promise.all([
     supabase.from('organizations').select('id').eq('id', nextOrgId)
-      .eq('type', 'client').eq('status', 'approved').maybeSingle(),
+      .or('type.eq.client,strategic_partner_enabled.eq.true').eq('status', 'approved').maybeSingle(),
     supabase.from('submissions').select('id').eq('requirement_id', id)
       .not('shared_with_client_at', 'is', null).limit(1),
   ]);

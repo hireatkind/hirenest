@@ -1,3 +1,4 @@
+import { listAcknowledgedShares, runVendorSlaReminders, sendManualVendorSlaReminder } from './vendorSlaReminders';
 import { suggestJobSkillsOffline } from './src/lib/jobSkillSuggestions';
 import { runTrialNotificationJob } from './trialNotifications';
 import express from 'express';
@@ -38,7 +39,6 @@ import { registerAiInterviewRoutes, createSupabaseStore } from './aiInterviewRou
 import {
   sendEmailResult,
   runReusableCandidateAlerts,
-  runSlaAlerts,
   runSlaAutoClose,
   runMorningDigest,
   runComplianceAlerts,
@@ -1523,12 +1523,24 @@ async function authenticateStaffingCaller(
       if (!authError && userData?.user) {
         const { data: profile } = await userClient
           .from('profiles')
-          .select('id, role, status, org_id, full_name')
+          .select('id, role, status, org_id, full_name, organizations:org_id(type,strategic_partner_enabled)')
           .eq('id', userData.user.id)
           .single();
 
         if (profile && profile.status === 'active' && profile.role !== 'pending') {
-          if (profile.role === 'vendor_admin' || profile.role === 'vendor_recruiter') {
+          let effectiveRole = profile.role;
+          const orgValue = profile.organizations;
+          const org = Array.isArray(orgValue) ? orgValue[0] : orgValue;
+          if (org?.strategic_partner_enabled ||
+              (org?.type === 'vendor' && profile.role.startsWith('client_')) ||
+              (org?.type === 'client' && profile.role.startsWith('vendor_'))) {
+            const { data: access, error } = await userClient.rpc('get_partner_workspace_access');
+            if (error || !access?.active_role) {
+              return { ok: false, status: 403, message: 'Workspace access is not approved.' };
+            }
+            effectiveRole = access.active_role;
+          }
+          if (effectiveRole === 'vendor_admin' || effectiveRole === 'vendor_recruiter') {
             // Verify the caller's organisation through their own RLS session.
             // A raw profile mapping alone cannot grant vendor access.
             if (!profile.org_id) return { ok: false, status: 403, message: 'Agency membership is required.' };
@@ -1541,7 +1553,7 @@ async function authenticateStaffingCaller(
           return {
             ok: true,
             userId: userData.user.id,
-            role: profile.role,
+            role: effectiveRole,
             orgId: profile.org_id || null,
             email: userData.user.email,
             fullName: profile.full_name,
@@ -2069,7 +2081,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       const caller=createClient(process.env.VITE_SUPABASE_URL!,process.env.VITE_SUPABASE_ANON_KEY!,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false}});
       const [requirement, capabilities] = await Promise.all([
         caller.from('requirements').select('currency,employment_type').eq('id', String(req.body?.requirementId || '')).maybeSingle(),
-        caller.from('organizations').select('staffing_capabilities,engagement_models').eq('id', auth.orgId).eq('type', 'vendor').eq('status', 'approved').maybeSingle(),
+        caller.from('organizations').select('staffing_capabilities,engagement_models').eq('id', auth.orgId).or('type.eq.vendor,strategic_partner_enabled.eq.true').eq('status', 'approved').maybeSingle(),
       ]);
       if (!requirement.data || !capabilities.data || !matchesVendorCapabilities(requirement.data, capabilities.data)) {
         res.status(403).json({error:'Requirement is not shared with your agency or does not match its approved capabilities.'});return;
@@ -2553,7 +2565,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     if (auth.role.startsWith('vendor_')) {
       const { data: capabilities, error } = await caller.from('organizations')
         .select('staffing_capabilities,engagement_models').eq('id', auth.orgId)
-        .eq('type', 'vendor').eq('status', 'approved').maybeSingle();
+        .or('type.eq.vendor,strategic_partner_enabled.eq.true').eq('status', 'approved').maybeSingle();
       if (error) { res.status(503).json({ error: 'Could not load approved vendor preferences.' }); return; }
       requirements = capabilities ? requirements.filter(r => matchesVendorCapabilities(r, capabilities)) : [];
     }
@@ -5261,7 +5273,7 @@ Return JSON array of objects with fields: targetSkill, question.`;
       let { data: org } = await adminClient
         .from('organizations')
         .select('id')
-        .eq('type', 'client')
+        .or('type.eq.client,strategic_partner_enabled.eq.true')
         .eq('name', UNMAPPED_CLIENT_ORG_NAME)
         .maybeSingle();
       if (!org) {
@@ -5509,7 +5521,7 @@ Return JSON array of objects with fields: targetSkill, question.`;
       let { data: org } = await adminClient
         .from('organizations')
         .select('id')
-        .eq('type', 'client')
+        .or('type.eq.client,strategic_partner_enabled.eq.true')
         .eq('name', UNMAPPED_CLIENT_ORG_NAME)
         .maybeSingle();
       if (!org) {
@@ -5834,6 +5846,47 @@ Return JSON array of objects with fields: targetSkill, question.`;
     });
   });
 
+  const requireReminderAdmin: express.RequestHandler = async (req, res, next) => {
+    const caller = await authenticateStaffingCaller(req, { strict: true });
+    if (!caller.ok || caller.role !== 'admin') {
+      res.status(caller.ok ? 403 : caller.status).json({ error: 'HireNest admin access required.' });
+      return;
+    }
+    const db = getSupabaseAdmin();
+    if (!db) {
+      res.status(503).json({ error: 'The reminder service is unavailable.' });
+      return;
+    }
+    res.set('Cache-Control', 'private, no-store');
+    res.locals.reminderAdmin = { db, userId: caller.userId };
+    next();
+  };
+
+  app.get('/api/admin/acknowledged-requirements', requireReminderAdmin, async (req, res) => {
+    const page = Math.max(1, Math.min(10000, Math.trunc(Number(req.query.page) || 1)));
+    try {
+      res.json(await listAcknowledgedShares(res.locals.reminderAdmin.db, page));
+    } catch {
+      res.status(500).json({ error: 'Could not load acknowledged requirements.' });
+    }
+  });
+
+  app.post('/api/admin/acknowledged-requirements/:shareId/reminder', requireReminderAdmin, async (req, res) => {
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    const shareId = String(req.params.shareId);
+    const requestId = req.body?.requestId;
+    if (!uuid.test(shareId) || typeof requestId !== 'string' || !uuid.test(requestId)) {
+      res.status(400).json({ error: 'Invalid reminder request.' });
+      return;
+    }
+    const { db, userId } = res.locals.reminderAdmin;
+    try {
+      res.json(await sendManualVendorSlaReminder(db, shareId, userId, requestId));
+    } catch {
+      res.status(500).json({ error: 'Could not process the vendor reminder.' });
+    }
+  });
+
   // Alerts (cron / external scheduler). job = sla | morning | compliance | all
   app.get('/api/alerts/run', async (req, res) => {
     const cronSecret = process.env.CRON_SECRET;
@@ -5852,7 +5905,7 @@ Return JSON array of objects with fields: targetSkill, question.`;
     const job = typeof req.query.job === 'string' ? req.query.job : 'all';
     const out: Record<string, unknown> = {};
     try {
-      if (job === 'sla' || job === 'all') out.sla = await runSlaAlerts(admin);
+      if (job === 'vendor_sla') out.sla = await runVendorSlaReminders(admin);
       if (job === 'sla' || job === 'sla_close' || job === 'all') out.sla_close = await runSlaAutoClose(admin);
       if(job==='trial'||job==='all'){await runTrialNotificationJob(admin);out.trial={ok:true};}
       if (job === 'sla' || job === 'reusable' || job === 'all') out.reusable = await runReusableCandidateAlerts(admin);

@@ -21,7 +21,7 @@ export function VendorCapabilitiesPage(){
   },
  });
  const query=useQuery({queryKey:['vendor_capabilities',profile?.id,profile?.org_id],enabled:Boolean(profile),queryFn:async()=>{
-  let q=supabase.from('organizations').select('id,name,status,staffing_capabilities,engagement_models').eq('type','vendor').order('name');
+  let q=supabase.from('organizations').select('id,name,status,staffing_capabilities,engagement_models').or('type.eq.vendor,strategic_partner_enabled.eq.true').order('name');
   if(!internal)q=q.eq('id',profile!.org_id);
   const {data,error}=await q;if(error)throw error;return data||[];
  }});
