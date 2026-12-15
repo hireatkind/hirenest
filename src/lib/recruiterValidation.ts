@@ -765,6 +765,21 @@ export async function saveSubmissionValidationApi(
   actor?: { name: string; role: string; action: string }
 ): Promise<SubmissionValidationRecord> {
   const normalized = hydrateCompatFields(record);
+  if (actor?.action === 'vendor_followup' || actor?.action === 'direct_candidate_followup') {
+    try {
+      await requestClarificationRpc({
+        p_submission_id: normalized.submissionId,
+        p_missing_skills: normalized.followUp.targetSkills || [],
+        p_questions: normalized.followUp.recruiterInstructions || 'Clarification requested',
+      });
+    } catch (error) {
+      const conflict = error as { code?: string; message?: string };
+      // A retry after a validation-save failure can reuse the already-sent request.
+      if (conflict?.code !== '23505' || conflict.message !== 'An identical clarification request is already open') {
+        throw error;
+      }
+    }
+  }
   const response = await fetch('/api/submissions/validation', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -853,23 +868,7 @@ async function syncValidationToSupabase(
     });
   }
 
-  // 3. Clarification follow-up for the vendor or candidate.
-  if (
-    stage === 'hold_for_clarification' &&
-    record.followUp?.status &&
-    record.followUp.status !== 'none' &&
-    record.followUp.status !== 'recalculated'
-  ) {
-    await requestClarificationRpc({
-      p_submission_id: submissionId,
-      p_missing_skills: record.followUp.targetSkills || [],
-      p_questions: record.followUp.recruiterInstructions || 'Clarification requested',
-    }).catch(() => {
-      // Already requested, no-op
-    });
-  }
-
-  // 3b. If clarification was responded / recalculated, resolve any open DB clarification requests
+  // 3. If clarification was responded / recalculated, resolve any open DB clarification requests
   if (
     record.followUp?.status === 'recalculated' ||
     stage === 'approved_for_submission' ||

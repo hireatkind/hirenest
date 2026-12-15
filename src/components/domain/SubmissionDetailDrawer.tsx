@@ -922,14 +922,20 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       decisionHistory: [logEntry, ...valRecord.decisionHistory],
     };
 
-    await persistValidation(
-      next,
-      isVendorRoute ? 'vendor_followup' : 'direct_candidate_followup',
-      isVendorRoute
-        ? `Gap report & follow-up sent to ${valRecord.followUp.vendorOrgName || 'Vendor'}`
-        : 'Clarification request routed to Direct Candidate portal'
-    );
-    await queryClient.invalidateQueries({ queryKey: ['submission_clarification_cycles', submissionId] });
+    try {
+      await persistValidation(
+        next,
+        isVendorRoute ? 'vendor_followup' : 'direct_candidate_followup',
+        isVendorRoute ? 'Vendor clarification request sent' : 'Candidate clarification request sent'
+      );
+      await queryClient.invalidateQueries({ queryKey: ['submission_clarification_cycles', submissionId] });
+    } catch (error) {
+      toast({
+        title: 'Could not complete clarification request',
+        description: mapSupabaseError(error),
+        tone: 'error',
+      });
+    }
   };
 
   const handleRecordFollowUpResponseAndRecalculate = async () => {

@@ -244,9 +244,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   // Notifications query
   const { data: notifData } = useQuery({
-    queryKey: ['notifications', profile?.id],
+    queryKey: ['notifications', profile?.id, isImpersonating],
     queryFn: () => fetchNotifications({ page: 1, pageSize: 15 }),
-    enabled: Boolean(profile?.id),
+    enabled: Boolean(profile?.id) && !isImpersonating,
+    refetchOnWindowFocus: true,
+    refetchInterval: notifOpen ? 15_000 : 30_000,
   });
 
   // Pending interview feedback count for Client and HQ
@@ -702,7 +704,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             )}
 
             {/* Notifications Bell */}
-            <div className="relative">
+            {!isImpersonating && <div className="relative">
               <button
                 type="button"
                 onClick={() => setNotifOpen((prev) => !prev)}
@@ -775,7 +777,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   </div>
                 </div>
               )}
-            </div>
+            </div>}
 
             {/* Theme Toggle */}
             <button

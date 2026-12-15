@@ -107,6 +107,21 @@ const sourced = await as(vendor, async () => {
   return { candidate, submission: result.submission_id };
 });
 
+const clarificationLink = '/vendor/submissions?subId=' + sourced.submission;
+await as(admin, async () => {
+  await q("select public.request_clarification($1,array['SQL'],'Please confirm recent SQL project evidence.')", [sourced.submission]);
+  await assert.rejects(
+    q("select public.request_clarification($1,array['SQL'],'Please confirm recent SQL project evidence.')", [sourced.submission]),
+    /identical clarification request is already open/,
+  );
+});
+const clarificationAlerts = () => q(
+  "select user_id from public.notifications where kind='clarification' and link=$1", [clarificationLink],
+);
+await as(vendor, async () => assert.deepEqual(await clarificationAlerts(), [{ user_id: vendor }]));
+await as(partnerVendorOnly, async () => assert.deepEqual(await clarificationAlerts(), []));
+
+
 const [vendorShare] = await q('select id from requirement_vendor_shares where requirement_id=$1 and vendor_org_id=$2',[partnerReq,vendorOrg]);
 await db.exec('set role service_role');
 assert.equal((await q('select public.vendor_reminder_recipient($1) as email',[vendorShare.id]))[0].email,'team@vendor.example');
