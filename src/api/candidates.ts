@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { buildSafeResumeStoragePath } from '../lib/hash';
-import { parseResumeFile } from '../lib/resumeParser';
+import { extractStructuredFieldsFromText, parseResumeFile } from '../lib/resumeParser';
 import {
   computeFineTunedCandidateMatch,
   decomposeCompoundSkills,
@@ -343,6 +343,52 @@ export async function fetchCandidateEvidenceHistory(candidateId: string) {
     .order('created_at', { ascending: false });
   if (error) throw error;
   return data || [];
+}
+
+/** Registered resume revisions are ordered by version, including pending uploads. */
+export async function fetchLatestCandidateResume(candidateId: string) {
+  const { data, error } = await supabase
+    .from('candidate_evidence_documents')
+    .select('id,version_number,file_name,storage_path,sha256,review_status,parsed_claims')
+    .eq('candidate_id', candidateId)
+    .eq('document_kind', 'resume')
+    .order('version_number', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function readCandidateResumeForMatch(
+  document: NonNullable<Awaited<ReturnType<typeof fetchLatestCandidateResume>>>,
+) {
+  if (document.review_status === 'rejected') {
+    throw new Error(`Resume v${document.version_number} was rejected. Upload a new revision to run matching.`);
+  }
+  const file = new File([await downloadResumeFile(document.storage_path)], document.file_name);
+  const { readResumeText } = await import('../lib/resumeText');
+  const text = await readResumeText(new Uint8Array(await file.arrayBuffer())).catch(() => '');
+  const saved = document.parsed_claims;
+  const hasSavedExtraction = (saved?.parseSource === 'document_text' || saved?.parseSource === 'ai_and_document') &&
+    Array.isArray(saved.skills);
+  const parsed = hasSavedExtraction ? saved : text.trim()
+    ? extractStructuredFieldsFromText(text, file.name)
+    : await parseResumeFile(file, AbortSignal.timeout(15_000));
+  const skills: string[] = (parsed.skills as unknown[]).filter((skill): skill is string => typeof skill === 'string');
+  if (parsed.parseSource !== 'document_text' && parsed.parseSource !== 'ai_and_document') {
+    throw new Error(`Could not read resume v${document.version_number}. Upload a text-based PDF or Word file.`);
+  }
+  return {
+    version: document.version_number,
+    hash: document.sha256,
+    path: document.storage_path,
+    title: typeof parsed.current_title === 'string' ? parsed.current_title : '',
+    summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+    skills,
+    text,
+    location: typeof parsed.location === 'string' ? parsed.location : null,
+    years: typeof parsed.total_experience_years === 'number' ? parsed.total_experience_years : null,
+  };
 }
 
 export async function fetchCandidateMatchHistory(candidateId: string, requirementId: string) {

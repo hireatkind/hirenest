@@ -9,6 +9,7 @@ import {
   resolveClarificationRpc,
   transitionSubmissionRpc,
 } from '../api/submissions';
+import type { readCandidateResumeForMatch } from '../api/candidates';
 import { supabase } from './supabase';
 
 export type SkillEvidenceStatus =
@@ -400,12 +401,31 @@ function buildDefaultQuestionsForSkills(
   });
 }
 
+type ResumeForMatch = Awaited<ReturnType<typeof readCandidateResumeForMatch>>;
+
 export function buildSubmissionValidationRecord(
   submission: Submission,
-  existing?: SubmissionValidationRecord | null
+  existing?: SubmissionValidationRecord | null,
+  resume?: ResumeForMatch | null,
 ): SubmissionValidationRecord {
   const req = submission.requirements;
-  const cand = submission.candidates;
+  const profile = submission.candidates;
+  const cand = resume && profile ? {
+    ...profile,
+    current_title: resume.title,
+    summary: resume.summary,
+    skills: resume.skills,
+    parsed_data: resume.text ? { resume_text: resume.text } : null,
+    resume_hash: resume.hash,
+    resume_path: resume.path,
+    location: resume.location,
+    total_experience_years: resume.years,
+  } : profile;
+  const resumeVersion = resume ? `v${resume.version}` : existing?.matchSummary?.resumeVersion || 'v1.0';
+  const resumeChanged = Boolean(resume && (
+    existing?.matchSummary?.resumeVersion !== resumeVersion ||
+    existing?.matchSummary?.resumeHashPrefix !== resume.hash.slice(0, 10)
+  ));
 
   // Derive atomic JD skills from requirement definition or infer from title & description
   const atomicReqSkills = extractRequirementAtomicSkills(
@@ -460,7 +480,7 @@ export function buildSubmissionValidationRecord(
   };
 
   const existingSkillsMap = new Map<string, SkillEvidenceItem>();
-  if (existing?.matchSummary?.skills) {
+  if (!resumeChanged && existing?.matchSummary?.skills) {
     for (const item of existing.matchSummary.skills) {
       existingSkillsMap.set(item.skill.toLowerCase().trim(), item);
     }
@@ -528,7 +548,12 @@ export function buildSubmissionValidationRecord(
     .filter((s) => s.status === 'not_found' || s.status === 'unclear')
     .map((s) => s.skill);
 
+  const defaultFollowUpInstructions = missingOrUnclear.length > 0
+    ? `Please provide updated resume evidence or written project clarification for: ${missingOrUnclear.join(', ')}.`
+    : 'Please confirm candidate availability, notice period, and project evidence for client submission.';
+
   const warnings: string[] = [];
+  if (resume && resume.years == null) warnings.push(`Total experience is unspecified in resume v${resume.version}.`);
   if (missingOrUnclear.length > 0) {
     warnings.push(
       `${missingOrUnclear.length} JD skill(s) (${missingOrUnclear.slice(0, 4).join(', ')}) not explicitly proven in resume text.`
@@ -597,7 +622,7 @@ export function buildSubmissionValidationRecord(
     overriddenBy: existing?.overriddenBy,
     overriddenAt: existing?.overriddenAt,
     matchSummary: {
-      jdMatchPercentage: existing?.matchSummary?.jdMatchPercentage ?? matchCalc.finalScore,
+      jdMatchPercentage: resume ? matchCalc.finalScore : existing?.matchSummary?.jdMatchPercentage ?? matchCalc.finalScore,
       scoreCalculationVersion: 'HireNest-Deterministic-v2.4 + Gemini-Evidence',
       skillScore: matchCalc.skillScore,
       experienceScore: matchCalc.experienceScore,
@@ -619,8 +644,8 @@ export function buildSubmissionValidationRecord(
           : `Invalid flag: ${submission.invalid_reason || 'Compliance hold'}`,
       },
       parsingWarnings: warnings,
-      lastAnalysisAt: existing?.matchSummary?.lastAnalysisAt || new Date().toISOString(),
-      resumeVersion: existing?.matchSummary?.resumeVersion || 'v1.0',
+      lastAnalysisAt: (!resumeChanged && existing?.matchSummary?.lastAnalysisAt) || new Date().toISOString(),
+      resumeVersion,
       resumeHashPrefix: hashPrefix,
     },
     validationInterview: existing?.validationInterview || {
@@ -647,7 +672,15 @@ export function buildSubmissionValidationRecord(
       },
     },
     followUp: existing?.followUp && existing.followUp.status !== 'none'
-      ? existing.followUp
+      ? {
+          ...existing.followUp,
+          ...(resumeChanged && {
+            targetSkills: missingOrUnclear,
+            recruiterInstructions: existing.followUp.recruiterInstructions?.startsWith('Please provide updated resume evidence or written project clarification for:')
+              ? defaultFollowUpInstructions
+              : existing.followUp.recruiterInstructions,
+          }),
+        }
       : {
           routeType: isVendorOwned ? 'vendor' : 'direct_candidate',
           vendorOrgId: submission.vendor_org_id || cand?.owner_vendor_org_id || null,
@@ -657,10 +690,7 @@ export function buildSubmissionValidationRecord(
             ? (isVendorOwned ? 'pending_vendor' : 'pending_candidate')
             : 'none',
           targetSkills: missingOrUnclear,
-          recruiterInstructions:
-            missingOrUnclear.length > 0
-              ? `Please provide updated resume evidence or written project clarification for: ${missingOrUnclear.join(', ')}.`
-              : 'Please confirm candidate availability, notice period, and project evidence for client submission.',
+          recruiterInstructions: defaultFollowUpInstructions,
         },
     clientPackage: existing?.clientPackage || {
       packageId: `pkg_${submission.id.slice(0, 8)}`,
@@ -696,8 +726,8 @@ export function buildSubmissionValidationRecord(
       },
     ],
     decision_gate: initialStage,
-    jd_match_percentage: existing?.matchSummary?.jdMatchPercentage ?? matchCalc.finalScore,
-    resume_version_used: existing?.matchSummary?.resumeVersion || 'v1.0',
+    jd_match_percentage: resume ? matchCalc.finalScore : existing?.matchSummary?.jdMatchPercentage ?? matchCalc.finalScore,
+    resume_version_used: resumeVersion,
     skill_evidence: [],
     validation_interview: null,
     follow_up_requests: [],
@@ -730,7 +760,8 @@ export function getOrBuildValidationRecord(
 }
 
 export async function fetchSubmissionValidationApi(
-  submission: Submission
+  submission: Submission,
+  resume?: ResumeForMatch,
 ): Promise<SubmissionValidationRecord> {
   const localMap = loadLocalValidationMap();
   const localCached = localMap[submission.id];
@@ -743,10 +774,13 @@ export async function fetchSubmissionValidationApi(
       if (payload) {
         const merged = buildSubmissionValidationRecord(
           submission,
-          payload as SubmissionValidationRecord
+          payload as SubmissionValidationRecord,
+          resume,
         );
-        localMap[submission.id] = merged;
-        saveLocalValidationMap(localMap);
+        if (!resume) {
+          localMap[submission.id] = merged;
+          saveLocalValidationMap(localMap);
+        }
         return merged;
       }
     }
@@ -754,10 +788,23 @@ export async function fetchSubmissionValidationApi(
     // Fallback to local record when offline
   }
 
-  const built = buildSubmissionValidationRecord(submission, localCached);
-  localMap[submission.id] = built;
-  saveLocalValidationMap(localMap);
+  const built = buildSubmissionValidationRecord(submission, localCached, resume);
+  if (!resume) {
+    localMap[submission.id] = built;
+    saveLocalValidationMap(localMap);
+  }
   return built;
+}
+
+export function clarificationRequestInstructions(followUp: SubmissionValidationRecord['followUp']): string {
+  const instructions = followUp.recruiterInstructions?.trim() || 'Clarification requested';
+  if (followUp.routeType !== 'vendor' || !['updated_resume', 'project_evidence'].includes(followUp.requestType)) {
+    return instructions;
+  }
+  return [
+    instructions,
+    'In HireNestOS, open Candidates, select this candidate, and choose Upload new version. The recruiter’s submission match uses the latest uploaded resume version and recalculates the score and skill gaps from that file.',
+  ].join('\n\n');
 }
 
 export async function saveSubmissionValidationApi(
@@ -770,7 +817,7 @@ export async function saveSubmissionValidationApi(
       await requestClarificationRpc({
         p_submission_id: normalized.submissionId,
         p_missing_skills: normalized.followUp.targetSkills || [],
-        p_questions: normalized.followUp.recruiterInstructions || 'Clarification requested',
+        p_questions: clarificationRequestInstructions(normalized.followUp),
       });
     } catch (error) {
       const conflict = error as { code?: string; message?: string };

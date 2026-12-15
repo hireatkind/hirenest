@@ -3,6 +3,7 @@ import { CandidateEmploymentSummary } from './CandidateEmploymentSummary';
 import React, { useEffect, useRef, useState } from 'react';
 import { displayClientName } from '../../lib/clientIdentity';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Calendar,
@@ -32,6 +33,7 @@ import {
   Tabs,
   Textarea,
   Skeleton,
+  ErrorState,
    type BadgeTone,
 } from '../ui/kit';
 import {
@@ -93,7 +95,10 @@ import { useAuth } from '../../auth/AuthProvider';
 import { AiInterviewPanel } from './AiInterviewPanel';
 import { ScreeningScorecard } from './ScreeningScorecard';
 import { aiInterviewApi } from '../../api/aiInterviews';
-import { fetchCandidateEvidenceHistory, fetchCandidateMatchHistory, getResumeSignedUrl, reviewCandidateEvidenceDocument } from '../../api/candidates';
+import {
+  fetchCandidateEvidenceHistory, fetchCandidateMatchHistory, fetchLatestCandidateResume,
+  getResumeSignedUrl, readCandidateResumeForMatch, reviewCandidateEvidenceDocument,
+} from '../../api/candidates';
 import { useToast } from '../ui/Toast';
 import type { AppRole, Interview, SubmissionStage } from '../../types/db';
 
@@ -234,6 +239,38 @@ export const SubmissionDetailDrawer: React.FC<{
     enabled: Boolean(submission?.candidate_id),
   });
 
+  const latestResume = useQuery({
+    queryKey: ['latest_resume_for_matching', submission?.candidate_id, profile?.id],
+    queryFn: () => fetchLatestCandidateResume(submission!.candidate_id),
+    enabled: Boolean(submissionId && submission?.candidate_id && isHq),
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  const latestResumeInput = useQuery({
+    queryKey: ['resume_matching_input', latestResume.data?.id, latestResume.data?.review_status, profile?.id],
+    queryFn: () => readCandidateResumeForMatch(latestResume.data!),
+    enabled: Boolean(submissionId && isHq && latestResume.data),
+    retry: false,
+  });
+  const resumeMatchInput = isHq ? latestResumeInput.data : undefined;
+  const resumeMatchLoading = isHq && (latestResume.isPending || Boolean(latestResume.data && latestResumeInput.isPending));
+  const resumeMatchError = isHq ? latestResume.error || latestResumeInput.error : null;
+  const resumeScoreIsCurrent = !resumeMatchInput || (
+    valRecord?.matchSummary.resumeVersion === `v${resumeMatchInput.version}` &&
+    valRecord.matchSummary.resumeHashPrefix === resumeMatchInput.hash.slice(0, 10)
+  );
+
+  useEffect(() => {
+    if (!isHq || !submission?.candidate_id) return;
+    const refreshResume = (event: Event) => {
+      if ((event as CustomEvent<{ candidateId: string }>).detail?.candidateId !== submission.candidate_id) return;
+      void queryClient.invalidateQueries({ queryKey: ['latest_resume_for_matching', submission.candidate_id] });
+      void queryClient.invalidateQueries({ queryKey: ['candidate_evidence_history', submission.candidate_id] });
+    };
+    window.addEventListener('hirenest:resume-evidence-uploaded', refreshResume);
+    return () => window.removeEventListener('hirenest:resume-evidence-uploaded', refreshResume);
+  }, [isHq, submission?.candidate_id, queryClient]);
+
   const activeResumeVersion = evidenceDocuments.find((doc) =>
     doc.document_kind === 'resume' && doc.review_status === 'accepted' &&
     doc.storage_path === submission?.candidates?.resume_path
@@ -251,12 +288,13 @@ export const SubmissionDetailDrawer: React.FC<{
       setValRecord(null);
       return;
     }
+    if (resumeMatchLoading || resumeMatchError) return;
     let cancelled = false;
-    fetchSubmissionValidationApi(submission).then((loaded) => {
+    fetchSubmissionValidationApi(submission, resumeMatchInput).then((loaded) => {
       if (!cancelled) {
         let finalRecord = loaded;
         if (!loaded.matchSummary?.skills || loaded.matchSummary.skills.length === 0) {
-          finalRecord = buildSubmissionValidationRecord(submission, loaded);
+          finalRecord = buildSubmissionValidationRecord(submission, loaded, resumeMatchInput);
         }
         // If submission is already at client review or beyond, ensure validationStage reflects submitted_to_client
         if (
@@ -285,7 +323,7 @@ export const SubmissionDetailDrawer: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [submission]);
+  }, [submission, resumeMatchInput, resumeMatchLoading, resumeMatchError]);
 
   useEffect(() => {
     if (initialTab) {
@@ -355,7 +393,7 @@ export const SubmissionDetailDrawer: React.FC<{
     if (!submission) return baseRecord;
     let effective = baseRecord;
     if (!effective.matchSummary.skills || effective.matchSummary.skills.length === 0) {
-      effective = buildSubmissionValidationRecord(submission, baseRecord);
+      effective = buildSubmissionValidationRecord(submission, baseRecord, resumeMatchInput);
     }
     const skills = effective.matchSummary.skills;
     const verifiedCount = skills.filter(
@@ -1239,7 +1277,19 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       )}
       {!isLoading && !submission ? (
         <p className="text-sm text-[var(--text-secondary)]">Submission unavailable.</p>
-      ) : isLoading || !submission || !valRecord ? (
+      ) : resumeMatchError ? (
+        <div className="space-y-3">
+          <ErrorState
+            message={mapSupabaseError(resumeMatchError)}
+            onRetry={() => { void (latestResume.error ? latestResume.refetch() : latestResumeInput.refetch()); }}
+          />
+          {submission && (
+            <Link className="text-sm underline" to={`/${role}/candidates/${submission.candidate_id}`}>
+              Open candidate resume files
+            </Link>
+          )}
+        </div>
+      ) : isLoading || !submission || !valRecord || resumeMatchLoading || !resumeScoreIsCurrent ? (
         <div className="space-y-4">
           <Skeleton className="h-20 w-full" />
           <Skeleton className="h-32 w-full" />
@@ -1559,6 +1609,18 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                       Missing resume text is <strong>not definitive proof</strong> that a candidate lacks a skill. Use the status selector below or schedule a 10–15 min validation interview to verify.
                     </li>
                   </ul>
+                </div>
+              )}
+
+              {resumeMatchInput && (
+                <div className="space-y-1 text-[13px]">
+                  <h3 className="font-semibold">Missing or unclear skills in resume v{resumeMatchInput.version}</h3>
+                  <p className="text-[var(--text-secondary)]">
+                    {valRecord.matchSummary.skills
+                      .filter((skill) => skill.status === 'not_found' || skill.status === 'unclear')
+                      .map((skill) => skill.skill)
+                      .join(', ') || 'All listed skills have evidence or recruiter verification.'}
+                  </p>
                 </div>
               )}
 
@@ -2330,7 +2392,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                       : 'Candidate Clarification Response & Updated Resume Evidence'}
                   </h3>
                   <span className="text-[12px] font-mono text-[var(--text-tertiary)]">
-                    Active resume: {activeResumeVersion ? `v${activeResumeVersion}` : valRecord.matchSummary.resumeVersion}
+                    Active resume: {activeResumeVersion ? `v${activeResumeVersion}` : submission.candidates?.resume_path ? 'v1' : 'Awaiting approval'}
                   </span>
                 </div>
 
@@ -2341,6 +2403,17 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                     </span>
                     <p className="text-[var(--text-secondary)]">
                       {valRecord.followUp.recruiterInstructions}
+                    </p>
+                  </div>
+                )}
+
+                {isVendor && clarificationCycles.some((cycle) => cycle.status === 'open') && (
+                  <div className="space-y-1 text-[12px]">
+                    <Link className="font-semibold text-[var(--accent)] underline" to={`/vendor/candidates/${submission.candidate_id}`}>
+                      Open candidate to upload a new resume version
+                    </Link>
+                    <p className="text-[var(--text-secondary)]">
+                      After upload, HireNest uses the latest revision for the recruiter’s match score and skill gaps.
                     </p>
                   </div>
                 )}
