@@ -641,31 +641,24 @@ export const SignUpPage: React.FC = () => {
 
 // 4. Forgot Password Page
 export const ForgotPasswordPage: React.FC = () => {
-  const { toast } = useToast();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const [requestError, setRequestError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return;
     setLoading(true);
+    setRequestError('');
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
         redirectTo: `${window.location.origin}/reset-password`,
       });
       if (error) throw error;
-      setSent(true);
-      toast({
-        title: 'Password reset email sent',
-        tone: 'success',
-      });
+      setRequested(true);
     } catch (err) {
-      toast({
-        title: 'Could not send reset email',
-        description: mapSupabaseError(err),
-        tone: 'error',
-      });
+      setRequestError(mapSupabaseError(err));
     } finally {
       setLoading(false);
     }
@@ -678,24 +671,33 @@ export const ForgotPasswordPage: React.FC = () => {
           Reset password
         </h1>
         <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
-          We will send a recovery link to your registered email.
+          Request a recovery link for your registered email.
         </p>
       </div>
 
-      {sent ? (
-        <div className="rounded-[6px] border border-[var(--border)] bg-[var(--status-success-bg)] p-3 text-[13px] leading-[20px] text-[var(--status-success)]">
-          Recovery instructions sent to <span className="font-mono">{email}</span>.
+      {requested ? (
+        <div role="status" className="space-y-3 rounded-[6px] border border-[var(--border)] p-3 text-[13px] leading-[20px]">
+          <p>If an account matches this address, check your inbox and spam folder for a recovery link.</p>
+          <Button type="button" variant="outline" onClick={() => setRequested(false)}>
+            Try again or change email
+          </Button>
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input
             label="Email"
             type="email"
+            autoComplete="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="name@company.com"
           />
+          {requestError && (
+            <p role="alert" className="text-[13px] text-[var(--status-danger)]">
+              Could not request a recovery link. {requestError}
+            </p>
+          )}
           <Button type="submit" className="w-full" loading={loading}>
             Send recovery link
           </Button>
@@ -717,6 +719,7 @@ export const ForgotPasswordPage: React.FC = () => {
 // 5. Update Password Page
 export const UpdatePasswordPage: React.FC = () => {
   const { toast } = useToast();
+  const { session, loading: loadingSession } = useAuth();
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -760,19 +763,31 @@ export const UpdatePasswordPage: React.FC = () => {
           Enter a new password for your account.
         </p>
       </div>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <Input
-          label="New password"
-          type="password"
-          required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Minimum 6 characters"
-        />
-        <Button type="submit" className="w-full" loading={loading}>
-          Update password
-        </Button>
-      </form>
+      {loadingSession ? (
+        <p role="status" className="text-[13px]">Checking your recovery link…</p>
+      ) : !session ? (
+        <p className="text-[13px]">
+          Your recovery link is invalid or expired.{' '}
+          <Link to="/forgot-password" className="text-[var(--accent)] underline">
+            Request a new recovery link
+          </Link>
+        </p>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Input
+            label="New password"
+            type="password"
+            autoComplete="new-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Minimum 6 characters"
+          />
+          <Button type="submit" className="w-full" loading={loading}>
+            Update password
+          </Button>
+        </form>
+      )}
     </AuthSplitLayout>
   );
 };

@@ -129,6 +129,49 @@ export const CandidateJobsForMePage: React.FC = () => {
     }
   };
 
+  const candCategory = classifyCandidate(myCandidate);
+  const candidatePd = (myCandidate?.parsed_data || {}) as Record<string, unknown>;
+  const openToContract = Boolean(candidatePd.open_to_contract);
+
+  const eligibleMatches = useMemo(() => {
+    const list = matchesData?.data ? [...matchesData.data] : [];
+    return list.filter((m) => {
+      const job = m.requirements;
+      if (!job) return false;
+      // 1. Employment type: only FTE unless candidate explicitly opened to contract
+      if (!openToContract && job.employment_type !== 'full_time') {
+        return false;
+      }
+      // 2. IT vs Non-IT: candidate only sees jobs in their domain track
+      if (classifyRequirement(job) !== candCategory) {
+        return false;
+      }
+      return true;
+    });
+  }, [matchesData?.data, openToContract, candCategory]);
+
+  const sortedMatches = useMemo(() => {
+    const list = [...eligibleMatches];
+    if (filterMode === 'recent') {
+      list.sort(
+        (a, b) =>
+          new Date(b.requirements?.created_at || 0).getTime() -
+          new Date(a.requirements?.created_at || 0).getTime()
+      );
+    } else if (filterMode === 'remote') {
+      return list.filter((m) => m.requirements?.work_mode === 'remote');
+    } else if (filterMode === 'budget') {
+      list.sort(
+        (a, b) =>
+          (b.requirements?.vendor_visible_budget || 0) -
+          (a.requirements?.vendor_visible_budget || 0)
+      );
+    } else {
+      list.sort((a, b) => b.final_score - a.final_score);
+    }
+    return list;
+  }, [eligibleMatches, filterMode]);
+
   if (loadingProfile) return <TableSkeleton rows={4} cols={4} />;
 
   // Section 6.4 Onboarding: if there is no candidate profile, run the "Create my profile" wizard
@@ -171,49 +214,7 @@ export const CandidateJobsForMePage: React.FC = () => {
   );
   const appliedReqIds = new Set(appliedByReqId.keys());
 
-  const candCategory = classifyCandidate(myCandidate);
-  const candidatePd = (myCandidate?.parsed_data || {}) as Record<string, unknown>;
-  const openToContract = Boolean(candidatePd.open_to_contract);
-  const candidateSkills = Array.isArray(myCandidate?.skills) ? myCandidate.skills : [];
-
-  const eligibleMatches = useMemo(() => {
-    const list = matchesData?.data ? [...matchesData.data] : [];
-    return list.filter((m) => {
-      const job = m.requirements;
-      if (!job) return false;
-      // 1. Employment type: only FTE unless candidate explicitly opened to contract
-      if (!openToContract && job.employment_type !== 'full_time') {
-        return false;
-      }
-      // 2. IT vs Non-IT: candidate only sees jobs in their domain track
-      if (classifyRequirement(job) !== candCategory) {
-        return false;
-      }
-      return true;
-    });
-  }, [matchesData?.data, openToContract, candCategory]);
-
-  const sortedMatches = useMemo(() => {
-    const list = [...eligibleMatches];
-    if (filterMode === 'recent') {
-      list.sort(
-        (a, b) =>
-          new Date(b.requirements?.created_at || 0).getTime() -
-          new Date(a.requirements?.created_at || 0).getTime()
-      );
-    } else if (filterMode === 'remote') {
-      return list.filter((m) => m.requirements?.work_mode === 'remote');
-    } else if (filterMode === 'budget') {
-      list.sort(
-        (a, b) =>
-          (b.requirements?.vendor_visible_budget || 0) -
-          (a.requirements?.vendor_visible_budget || 0)
-      );
-    } else {
-      list.sort((a, b) => b.final_score - a.final_score);
-    }
-    return list;
-  }, [eligibleMatches, filterMode]);
+  const candidateSkills = Array.isArray(myCandidate.skills) ? myCandidate.skills : [];
 
   // Profile completeness: real signal from fields actually captured on the candidate record.
   const completenessFields: Array<[string, boolean]> = [
