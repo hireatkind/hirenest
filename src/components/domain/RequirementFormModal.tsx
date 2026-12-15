@@ -630,8 +630,9 @@ export const RequirementFormModal: React.FC<{
           title: values.title,
           description: values.description,
           skills,
-          min_experience: expParsed.min,
-          max_experience: expParsed.max,
+          ...(initialRequirement && expInput.trim() === experienceToInput(
+            initialRequirement.min_experience, initialRequirement.max_experience,
+          ) ? {} : { min_experience: expParsed.min, max_experience: expParsed.max }),
           location: values.location,
           work_mode: values.work_mode,
           employment_type: values.employment_type,

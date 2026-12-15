@@ -182,6 +182,31 @@ try {
     assert.match(api.renderRibbon(fetched), />Bench profile</);
     assert.deepEqual(api.getRequirementBgvChecks(fetched), ["UAN Required"]);
   });
+  await test("an hourly commercial edit leaves match fields out of the update", async () => {
+    reset();
+    const payload = input({ budgetUnit: "HOURLY", budgetMin: 800, budgetMax: 800 });
+    const created = await api.createRequirement(payload);
+    writes = [];
+    await api.updateRequirement(created.id, {
+      ...payload,
+      vendor_visible_budget: 800,
+      currency: api.encodeRequirementMetaToCurrency({
+        baseCurrency: "INR", budgetUnit: "HOURLY", budgetMode: "fixed",
+        budgetMin: 800, budgetMax: 800, paymentTerms: "Net45 days",
+      }),
+    });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].vendor_visible_budget, 800);
+    assert.match(writes[0].currency, /Net45/);
+    for (const field of ["skills", "min_experience", "max_experience"]) {
+      assert.equal(Object.hasOwn(writes[0], field), false);
+    }
+
+    writes = [];
+    await api.updateRequirement(created.id, { ...payload, skills: ["SQL"], min_experience: 5 });
+    assert.deepEqual(writes[0].skills, ["SQL"]);
+    assert.equal(writes[0].min_experience, 5);
+  });
   await test("clearing profile type and disabling BGV removes badges on the first save", async () => {
     reset();
     const created = await api.createRequirement(input());

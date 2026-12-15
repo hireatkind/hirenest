@@ -638,8 +638,8 @@ export interface CreateRequirementInput {
   sourceRef?: string;
 }
 
-export type UpdateRequirementInput = Omit<CreateRequirementInput, 'client_org_id'> &
-  Partial<Pick<CreateRequirementInput, 'client_org_id'>>;
+export type UpdateRequirementInput = Omit<CreateRequirementInput, 'client_org_id' | 'skills' | 'min_experience' | 'max_experience'> &
+  Partial<Pick<CreateRequirementInput, 'client_org_id' | 'skills' | 'min_experience' | 'max_experience'>>;
 
 async function createRequirementViaBackend(
   input: Record<string, unknown>
@@ -1214,13 +1214,23 @@ export async function updateRequirement(
   const inputMeta = parseRequirementMeta(input.currency, input.vendor_visible_budget, input.client_org_id);
   const previousClientOrgId = input.client_org_id ? await verifyClientMappingChange(id, input.client_org_id) : null;
 
+  const { data: currentMatchFields, error: readError } = await supabase.from('requirements')
+    .select('skills, min_experience, max_experience').eq('id', id).single();
+  if (readError) throw readError;
+  if (!currentMatchFields) throw new Error('Requirement not found.');
+
+  const skillsChanged = input.skills !== undefined &&
+    JSON.stringify(input.skills) !== JSON.stringify(currentMatchFields.skills);
   const baseFields: Record<string, unknown> = {
     ...(input.client_org_id ? { client_org_id: input.client_org_id } : {}),
     title: input.title,
     description: input.description,
-    skills: input.skills,
-    min_experience: input.min_experience,
-    max_experience: input.max_experience,
+    // PostgreSQL's UPDATE OF trigger fires even when the supplied value is unchanged.
+    ...(skillsChanged ? { skills: input.skills } : {}),
+    ...(input.min_experience !== undefined && input.min_experience !== currentMatchFields.min_experience
+      ? { min_experience: input.min_experience } : {}),
+    ...(input.max_experience !== undefined && input.max_experience !== currentMatchFields.max_experience
+      ? { max_experience: input.max_experience } : {}),
     location: input.location,
     work_mode: input.work_mode,
     employment_type: input.employment_type,
@@ -1237,11 +1247,8 @@ export async function updateRequirement(
   let { data, error } = await query.select('*').single();
 
   // Fallback to backend update endpoint if client RLS or column privilege rejected direct update
-  if (error && !input.client_org_id) {
-    const backendUpdated = await updateRequirementViaBackend(id, {
-      ...baseFields,
-      vendor_charge_pct: input.vendor_charge_pct ?? null,
-    });
+  if (error && error.code !== '57014' && !input.client_org_id) {
+    const backendUpdated = await updateRequirementViaBackend(id, baseFields);
     if (backendUpdated) {
       data = backendUpdated;
       error = null;
@@ -1249,17 +1256,6 @@ export async function updateRequirement(
   }
 
   if (error) throw error;
-
-  // Always use backend (service-role) to persist vendor_charge_pct — fire-and-forget
-  if (input.vendor_charge_pct !== undefined) {
-    void updateRequirementViaBackend(id, {
-      vendor_charge_pct: input.vendor_charge_pct,
-    });
-    // Patch value in memory immediately so UI shows correct value
-    if (data) {
-      (data as Requirement).vendor_charge_pct = input.vendor_charge_pct;
-    }
-  }
 
   const updated = { ...(data as Requirement), currency: input.currency };
   saveRequirementExtendedCache(updated.id, inputMeta);

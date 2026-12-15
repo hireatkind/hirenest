@@ -107,6 +107,22 @@ const sourced = await as(vendor, async () => {
   return { candidate, submission: result.submission_id };
 });
 
+const oldCalculation = '2000-01-01T00:00:00.000Z';
+await q(
+  'update candidate_matches set calculated_at=$3 where requirement_id=$1 and candidate_id=$2',
+  [partnerReq, sourced.candidate, oldCalculation],
+);
+const calculationTime = async () => new Date((await q(
+  'select calculated_at from candidate_matches where requirement_id=$1 and candidate_id=$2',
+  [partnerReq, sourced.candidate],
+))[0].calculated_at).toISOString();
+await as(admin, () => q(`update requirements
+  set currency=currency||'|terms=Net45', skills=skills, min_experience=min_experience
+  where id=$1`, [partnerReq]));
+assert.equal(await calculationTime(), oldCalculation);
+await as(admin, () => q("update requirements set skills=array_append(skills,'Python') where id=$1", [partnerReq]));
+assert.notEqual(await calculationTime(), oldCalculation);
+
 const clarificationLink = '/vendor/submissions?subId=' + sourced.submission;
 await as(admin, async () => {
   await q("select public.request_clarification($1,array['SQL'],'Please confirm recent SQL project evidence.')", [sourced.submission]);
