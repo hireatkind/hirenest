@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildSubmissionValidationRecord, clarificationRequestInstructions } from '../src/lib/recruiterValidation.ts';
+import { buildSubmissionValidationRecord, clarificationRequestInstructions, isCurrentSubmissionMatch } from '../src/lib/recruiterValidation.ts';
 
 test('latest resume replaces older evidence, gaps, cached score and version', () => {
   const submission = {
@@ -46,4 +46,48 @@ test('vendor resume requests include the upload path and latest-version policy',
   assert.match(text, /latest uploaded resume version/);
   assert.equal(clarificationRequestInstructions({ ...followUp, requestType: 'skill_clarification' }),
     'Please include project evidence.');
+});
+
+test('same resume keeps recruiter-reviewed evidence and score, with real experience bounds', () => {
+  const submission = {
+    id: 'submission', candidate_id: 'candidate', requirement_id: 'requirement', stage: 'recruiter_review',
+    requirements: {
+      id: 'requirement', title: 'Delivery Director', skills: ['Stakeholder Management', 'Business Development', 'Cybersecurity'],
+      min_experience: 15, max_experience: null, updated_at: '2026-12-15T07:00:00Z',
+    },
+    candidates: { id: 'candidate', full_name: 'Synthetic candidate', total_experience_years: 15 },
+    is_valid: true, created_at: '2026-12-15T07:00:00Z',
+  };
+  const resume = {
+    version: 1, hash: '1'.repeat(64), path: 'candidate/v1.pdf', title: 'Delivery Director',
+    skills: ['Stakeholder Management'], summary: '', text: '', location: null, years: 15,
+  };
+  const initial = buildSubmissionValidationRecord(submission, null, resume);
+  initial.matchSummary.resumeVersion = 'v1.0';
+  initial.matchSummary.skills.forEach((skill) => {
+    if (skill.status !== 'matched') {
+      skill.status = 'recruiter_verified';
+      skill.verifiedBy = 'Recruiter';
+    }
+  });
+  const reviewed = buildSubmissionValidationRecord(submission, initial, resume);
+  assert.equal(reviewed.matchSummary.experienceScore, 100);
+  assert.equal(reviewed.matchSummary.experienceCheck.passed, true);
+  assert.match(reviewed.matchSummary.experienceCheck.summary, /15\+ yrs required/);
+  assert.doesNotMatch(reviewed.matchSummary.experienceCheck.summary, /exceeds|–20/);
+  assert.equal(reviewed.matchSummary.skillScore, 100);
+  assert.ok(reviewed.jd_match_percentage > initial.jd_match_percentage);
+  assert.equal(reviewed.jd_match_percentage, reviewed.matchSummary.jdMatchPercentage);
+  assert.equal(buildSubmissionValidationRecord(submission, reviewed, resume).jd_match_percentage, reviewed.jd_match_percentage);
+
+  const revision = { version_number: 1, sha256: resume.hash, review_status: 'pending' };
+  assert.equal(isCurrentSubmissionMatch(reviewed.matchSummary, submission, revision), true);
+  assert.equal(isCurrentSubmissionMatch(reviewed.matchSummary, submission, { ...revision, version_number: 2 }), false);
+  assert.equal(isCurrentSubmissionMatch(reviewed.matchSummary, submission, { ...revision, review_status: 'rejected' }), false);
+  const edited = { ...submission, requirements: { ...submission.requirements, min_experience: 10, max_experience: 14,
+    updated_at: '2026-12-15T08:00:00Z' } };
+  assert.equal(isCurrentSubmissionMatch(reviewed.matchSummary, edited, revision), false);
+  const aboveRange = buildSubmissionValidationRecord(edited, reviewed, resume);
+  assert.equal(aboveRange.matchSummary.experienceCheck.passed, false);
+  assert.match(aboveRange.matchSummary.experienceCheck.summary, /10–14 yrs required.*exceeds 14.0/);
 });

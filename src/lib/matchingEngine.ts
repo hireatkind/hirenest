@@ -1017,7 +1017,7 @@ function evaluateSingleSkillMatch(
 /**
  * Dimension 2: Experience Match Score (E, 0–100, Weight 25%)
  */
-function computeExperienceScoreAndNote(
+export function computeExperienceScoreAndNote(
   candidateYears: number | null | undefined,
   minYears: number | null | undefined,
   maxYears: number | null | undefined
@@ -1036,7 +1036,9 @@ function computeExperienceScoreAndNote(
   if (cYears >= reqMin && (reqMax === null || cYears <= reqMax)) {
     return {
       score: 100,
-      note: `${cYears.toFixed(1)} yrs within target (${reqMin.toFixed(1)}–${(reqMax ?? reqMin + 5).toFixed(1)} yrs)`,
+      note: reqMax === null
+        ? `${cYears.toFixed(1)} yrs meets the minimum (${reqMin.toFixed(1)} yrs)`
+        : `${cYears.toFixed(1)} yrs within target (${reqMin.toFixed(1)}–${reqMax.toFixed(1)} yrs)`,
     };
   }
 

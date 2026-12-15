@@ -71,6 +71,9 @@ import {
   VALIDATION_STAGE_LABELS,
   VALIDATION_STAGE_ORDER,
   buildSubmissionValidationRecord,
+  applyReviewedMatchSkills,
+  isVerifiedMatchSkill,
+  isReviewedMatchSkill,
   applyClientResumeFitment,
   fetchSubmissionValidationApi,
   saveSubmissionValidationApi,
@@ -137,7 +140,8 @@ export const SubmissionDetailDrawer: React.FC<{
     | 'decision_gate'
     | 'pipeline_history';
   onUpdated?: () => void;
-}> = ({ submissionId, onClose, role: propRole, initialTab, onUpdated }) => {
+  onMatchAnalyzed?: (record: SubmissionValidationRecord) => void;
+}> = ({ submissionId, onClose, role: propRole, initialTab, onUpdated, onMatchAnalyzed }) => {
   const { profile } = useAuth();
   const role: AppRole = propRole || profile?.role || 'recruiter';
   const { toast } = useToast();
@@ -283,6 +287,7 @@ export const SubmissionDetailDrawer: React.FC<{
     const refreshResume = (event: Event) => {
       if ((event as CustomEvent<{ candidateId: string }>).detail?.candidateId !== submission.candidate_id) return;
       void queryClient.invalidateQueries({ queryKey: ['latest_resume_for_matching', submission.candidate_id] });
+      void queryClient.invalidateQueries({ queryKey: ['submission_resume_versions'] });
       void queryClient.invalidateQueries({ queryKey: ['candidate_evidence_history', submission.candidate_id] });
     };
     window.addEventListener('hirenest:resume-evidence-uploaded', refreshResume);
@@ -348,6 +353,12 @@ export const SubmissionDetailDrawer: React.FC<{
   }, [submission, resumeMatchInput, resumeMatchLoading, resumeMatchError, approvedFitment]);
 
   useEffect(() => {
+    if (valRecord && valRecord.submissionId === submissionId && resumeScoreIsCurrent && !resumeMatchLoading && !resumeMatchError) {
+      onMatchAnalyzed?.(valRecord);
+    }
+  }, [valRecord, submissionId, resumeScoreIsCurrent, resumeMatchLoading, resumeMatchError, onMatchAnalyzed]);
+
+  useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
     } else if (
@@ -370,6 +381,7 @@ export const SubmissionDetailDrawer: React.FC<{
     queryClient.invalidateQueries({ queryKey: ['client-dashboard-subs'] });
     queryClient.invalidateQueries({ queryKey: ['admin_submissions'] });
     queryClient.invalidateQueries({ queryKey: ['vendor_submissions_list'] });
+    queryClient.invalidateQueries({ queryKey: ['submission_validations_all'] });
     queryClient.invalidateQueries({ queryKey: ['submission_validations_map'] });
     queryClient.invalidateQueries({ queryKey: ['submission_validations_vendor'] });
     queryClient.invalidateQueries({ queryKey: ['offers-onboarding-workspace'] });
@@ -410,56 +422,18 @@ export const SubmissionDetailDrawer: React.FC<{
     }
   };
 
-  // Candidate statements are evidence for review, not verified match evidence.
-  const recomputeMatchSummary = (baseRecord: SubmissionValidationRecord): SubmissionValidationRecord => {
-    if (!submission) return baseRecord;
-    let effective = baseRecord;
-    if (!effective.matchSummary.skills || effective.matchSummary.skills.length === 0) {
-      effective = buildSubmissionValidationRecord(submission, baseRecord, resumeMatchInput);
-    }
-    const skills = effective.matchSummary.skills;
-    const verifiedCount = skills.filter(
-      (s) =>
-        s.status === 'matched' ||
-        s.status === 'recruiter_verified'
-    ).length;
-    const nextSkillScore =
-      skills.length > 0
-        ? Math.round((verifiedCount / skills.length) * 100)
-        : effective.matchSummary.skillScore;
-    const nextJdMatch = Math.min(
-      100,
-      Math.round(
-        0.4 * nextSkillScore +
-          0.25 * effective.matchSummary.experienceScore +
-          0.2 * effective.matchSummary.domainScore +
-          0.15 * effective.matchSummary.seniorityScore
-      )
-    );
-    const missingNow = skills
-      .filter((s) => s.status === 'not_found' || s.status === 'unclear' || s.status === 'candidate_confirmed')
-      .map((s) => s.skill);
-    const nextWarnings =
-      missingNow.length > 0
-        ? [
-            `${missingNow.length} JD skill(s) (${missingNow.slice(0, 4).join(', ')}) remain unverified - use validation interview or source follow-up.`,
-          ]
-        : ['All JD skills have matching or recruiter-verified evidence.'];
-
-    const nextVersions = effective.resumeVersions;
-
-    return {
-      ...effective,
+  const recomputeMatchSummary = (record: SubmissionValidationRecord): SubmissionValidationRecord => {
+    const missing = record.matchSummary.skills.filter((skill) => !isVerifiedMatchSkill(skill));
+    return applyReviewedMatchSkills({
+      ...record,
       matchSummary: {
-        ...effective.matchSummary,
-        jdMatchPercentage: nextJdMatch,
-        skillScore: nextSkillScore,
-        parsingWarnings: nextWarnings,
+        ...record.matchSummary,
+        parsingWarnings: missing.length
+          ? [`${missing.length} JD skill(s) (${missing.slice(0, 4).map(({ skill }) => skill).join(', ')}) remain unverified.`]
+          : [],
         lastAnalysisAt: new Date().toISOString(),
-        resumeVersion: effective.matchSummary.resumeVersion,
       },
-      resumeVersions: nextVersions,
-    };
+    });
   };
 
   const handleUpdateSkillStatus = async (
@@ -1388,7 +1362,8 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[var(--border)]">
               <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
                 <div className="text-[12px] font-medium uppercase tracking-[0.04em] text-[var(--text-tertiary)]">
-                  AI JD Match Score
+                  {valRecord.matchSummary.skills.some(isReviewedMatchSkill)
+                    ? 'JD Match Score · Reviewed' : 'AI JD Match Score'}
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <span className="font-mono tabular-nums text-[18px] font-semibold text-[var(--text-primary)]">
@@ -1564,13 +1539,17 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                     variant="outline"
                     loading={savingVal}
                     onClick={() => {
-                      const fresh = buildSubmissionValidationRecord(submission, valRecord);
+                      const fresh = buildSubmissionValidationRecord(submission, valRecord, resumeMatchInput);
                       const recalc = recomputeMatchSummary(fresh);
                       void persistValidation(
                         recalc,
                         'recalculate_match',
                         'Match analysis recalculated against current resume & verified evidence'
-                      );
+                      ).catch((error) => toast({
+                        title: 'Could not recalculate match',
+                        description: mapSupabaseError(error),
+                        tone: 'error',
+                      }));
                     }}
                   >
                     <RefreshCw className="h-3 w-3 mr-1" />
@@ -1641,7 +1620,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                   <h3 className="font-semibold">Missing or unclear skills in resume v{resumeMatchInput.version}</h3>
                   <p className="text-[var(--text-secondary)]">
                     {valRecord.matchSummary.skills
-                      .filter((skill) => skill.status === 'not_found' || skill.status === 'unclear')
+                      .filter((skill) => !isVerifiedMatchSkill(skill))
                       .map((skill) => skill.skill)
                       .join(', ') || 'All listed skills have evidence or recruiter verification.'}
                   </p>

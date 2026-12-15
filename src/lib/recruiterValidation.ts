@@ -1,6 +1,6 @@
 import type { Submission } from '../types/db';
 import type { BadgeTone } from '../components/ui/kit';
-import { computeFineTunedCandidateMatch, extractRequirementAtomicSkills } from './matchingEngine';
+import { computeExperienceScoreAndNote, computeFineTunedCandidateMatch, extractRequirementAtomicSkills } from './matchingEngine';
 import {
   reviewSubmissionAssessmentRpc,
   recordValidationInterviewRpc,
@@ -175,6 +175,7 @@ export interface SubmissionValidationRecord {
     lastAnalysisAt: string;
     resumeVersion: string;
     resumeHashPrefix: string;
+    requirementUpdatedAt?: string;
   };
   validationInterview: {
     conductedAt?: string;
@@ -402,6 +403,57 @@ function buildDefaultQuestionsForSkills(
   });
 }
 
+const SUBMISSION_MATCH_VERSION = 'HireNest submission match v2.5';
+
+export type SubmissionMatchSummary = SubmissionValidationRecord['matchSummary'];
+
+type ResumeRevision = { version_number: number; sha256: string; review_status: string };
+
+function sameResume(summary: SubmissionMatchSummary | undefined, version: number, hash: string) {
+  return Boolean(summary && (summary.resumeVersion === `v${version}` || summary.resumeVersion === `v${version}.0`) &&
+    summary.resumeHashPrefix === hash.slice(0, 10));
+}
+
+export function isCurrentSubmissionMatch(
+  summary: SubmissionMatchSummary | undefined,
+  submission: Submission,
+  revision: ResumeRevision,
+) {
+  return revision.review_status !== 'rejected' && summary?.scoreCalculationVersion === SUBMISSION_MATCH_VERSION &&
+    summary.requirementUpdatedAt === submission.requirements?.updated_at &&
+    sameResume(summary, revision.version_number, revision.sha256);
+}
+
+export function isVerifiedMatchSkill(skill: SkillEvidenceItem) {
+  return skill.status === 'matched' || skill.status === 'recruiter_verified';
+}
+
+export function isReviewedMatchSkill(skill: SkillEvidenceItem) {
+  return Boolean(skill.verifiedAt || skill.verifiedBy || skill.status === 'recruiter_verified' ||
+    skill.status === 'candidate_confirmed');
+}
+
+function summarizeExperience(years: number | null | undefined, min?: number | null, max?: number | null) {
+  const range = min != null && max != null ? `${min}–${max} yrs required`
+    : min != null ? `${min}+ yrs required`
+    : max != null ? `up to ${max} yrs required` : 'no experience range specified';
+  return {
+    passed: years != null && (min == null || years >= min) && (max == null || years <= max),
+    summary: years == null ? `Candidate experience unspecified · ${range}.`
+      : `${years} yrs candidate experience vs ${range} (${computeExperienceScoreAndNote(years, min, max).note}).`,
+  };
+}
+
+export function applyReviewedMatchSkills(record: SubmissionValidationRecord): SubmissionValidationRecord {
+  const summary = record.matchSummary;
+  if (!summary.skills.some(isReviewedMatchSkill)) return hydrateCompatFields(record);
+  const skillScore = Math.round(100 * summary.skills.filter(isVerifiedMatchSkill).length / summary.skills.length);
+  const jdMatchPercentage = Math.round(
+    0.4 * skillScore + 0.25 * summary.experienceScore + 0.2 * summary.domainScore + 0.15 * summary.seniorityScore
+  );
+  return hydrateCompatFields({ ...record, matchSummary: { ...summary, skillScore, jdMatchPercentage } });
+}
+
 export function buildSubmissionValidationRecord(
   submission: Submission,
   existing?: SubmissionValidationRecord | null,
@@ -411,10 +463,7 @@ export function buildSubmissionValidationRecord(
   const profile = submission.candidates;
   const cand = resume && profile ? candidateForResumeMatch(profile, resume) : profile;
   const resumeVersion = resume ? `v${resume.version}` : existing?.matchSummary?.resumeVersion || 'v1.0';
-  const resumeChanged = Boolean(resume && (
-    existing?.matchSummary?.resumeVersion !== resumeVersion ||
-    existing?.matchSummary?.resumeHashPrefix !== resume.hash.slice(0, 10)
-  ));
+  const resumeChanged = Boolean(resume && !sameResume(existing?.matchSummary, resume.version, resume.hash));
 
   // Derive atomic JD skills from requirement definition or infer from title & description
   const atomicReqSkills = extractRequirementAtomicSkills(
@@ -435,7 +484,7 @@ export function buildSubmissionValidationRecord(
       description: req?.description || '',
       skills: reqSkills,
       min_experience: req?.min_experience ?? 0,
-      max_experience: req?.max_experience ?? 10,
+      max_experience: req?.max_experience ?? null,
     },
     {
       ...(cand || {}),
@@ -465,7 +514,6 @@ export function buildSubmissionValidationRecord(
     domainScore: fineTuned.domain_score,
     seniorityScore: fineTuned.seniority_score,
     matchedSkills: fineTuned.matched_skills,
-    experienceNote: fineTuned.experience_note,
   };
 
   const existingSkillsMap = new Map<string, SkillEvidenceItem>();
@@ -487,7 +535,7 @@ export function buildSubmissionValidationRecord(
 
     // A recruiter's explicit decision is the source of truth across reloads,
     // including "unclear", "not found", and manually confirmed resume evidence.
-    if (prev && (prev.verifiedAt || prev.verifiedBy || prev.status === 'recruiter_verified' || prev.status === 'candidate_confirmed')) {
+    if (prev && isReviewedMatchSkill(prev)) {
       return { ...prev, category };
     }
 
@@ -524,8 +572,7 @@ export function buildSubmissionValidationRecord(
 
   const expYears = Number(cand?.total_experience_years ?? 0);
   const minExp = Number(req?.min_experience ?? 0);
-  const maxExp = Number(req?.max_experience ?? 20);
-  const expPassed = expYears >= minExp;
+  const experienceCheck = summarizeExperience(cand?.total_experience_years, req?.min_experience, req?.max_experience);
 
   const candLoc = (cand?.location || '').toLowerCase();
   const reqLoc = (req?.location || '').toLowerCase();
@@ -551,7 +598,7 @@ export function buildSubmissionValidationRecord(
   if (!cand?.resume_path && !cand?.resume_hash) {
     warnings.push('Structured profile parsed without attached PDF/DOCX binary digest.');
   }
-  if (!expPassed) {
+  if (cand?.total_experience_years != null && expYears < minExp) {
     warnings.push(`Candidate experience (${expYears}y) is below requirement minimum (${minExp}y).`);
   }
 
@@ -611,17 +658,15 @@ export function buildSubmissionValidationRecord(
     overriddenBy: existing?.overriddenBy,
     overriddenAt: existing?.overriddenAt,
     matchSummary: {
-      jdMatchPercentage: resume ? matchCalc.finalScore : existing?.matchSummary?.jdMatchPercentage ?? matchCalc.finalScore,
-      scoreCalculationVersion: 'HireNest-Deterministic-v2.4 + Gemini-Evidence',
+      jdMatchPercentage: matchCalc.finalScore,
+      scoreCalculationVersion: SUBMISSION_MATCH_VERSION,
+      requirementUpdatedAt: req?.updated_at,
       skillScore: matchCalc.skillScore,
       experienceScore: matchCalc.experienceScore,
       domainScore: matchCalc.domainScore,
       seniorityScore: matchCalc.seniorityScore,
       skills: skillsMatrix,
-      experienceCheck: {
-        passed: expPassed,
-        summary: `${expYears} yrs candidate experience vs ${minExp}–${maxExp} yrs required (${matchCalc.experienceNote}).`,
-      },
+      experienceCheck,
       locationCheck: {
         passed: locPassed,
         summary: `${cand?.location || 'Unspecified'} vs ${req?.location || 'Any'} (${req?.work_mode || 'hybrid'}).`,
@@ -633,7 +678,9 @@ export function buildSubmissionValidationRecord(
           : `Invalid flag: ${submission.invalid_reason || 'Compliance hold'}`,
       },
       parsingWarnings: warnings,
-      lastAnalysisAt: (!resumeChanged && existing?.matchSummary?.lastAnalysisAt) || new Date().toISOString(),
+      lastAnalysisAt: (existing?.matchSummary?.scoreCalculationVersion === SUBMISSION_MATCH_VERSION &&
+        existing.matchSummary.requirementUpdatedAt === req?.updated_at &&
+        !resumeChanged && existing.matchSummary.lastAnalysisAt) || new Date().toISOString(),
       resumeVersion,
       resumeHashPrefix: hashPrefix,
     },
@@ -715,14 +762,14 @@ export function buildSubmissionValidationRecord(
       },
     ],
     decision_gate: initialStage,
-    jd_match_percentage: resume ? matchCalc.finalScore : existing?.matchSummary?.jdMatchPercentage ?? matchCalc.finalScore,
+    jd_match_percentage: matchCalc.finalScore,
     resume_version_used: resumeVersion,
     skill_evidence: [],
     validation_interview: null,
     follow_up_requests: [],
   };
 
-  return hydrateCompatFields(built);
+  return applyReviewedMatchSkills(built);
 }
 
 export function getSubmissionValidationLocal(
@@ -802,7 +849,6 @@ export function applyClientResumeFitment(
       : `Evidence for this skill was not found in the ${source}.`,
   }));
   const years = fitment.candidate.total_experience_years;
-  const minimum = fitment.requirement.min_experience;
   const candidateLocation = fitment.candidate.location;
   const requiredLocation = fitment.requirement.location;
   const locationAligned = fitment.requirement.work_mode === 'remote' || !requiredLocation ||
@@ -812,15 +858,13 @@ export function applyClientResumeFitment(
     matchSummary: {
       ...record.matchSummary,
       jdMatchPercentage: match.computed_score,
+      scoreCalculationVersion: match.engine_version || SUBMISSION_MATCH_VERSION,
       skillScore: match.skill_score ?? 0,
       experienceScore: match.experience_score ?? 0,
       domainScore: match.domain_score ?? 0,
       seniorityScore: match.seniority_score ?? 0,
       skills,
-      experienceCheck: {
-        passed: years != null && years >= minimum,
-        summary: years == null ? 'Experience unspecified in approved resume.' : match.experience_note || `${years} years of experience.`,
-      },
+      experienceCheck: summarizeExperience(years, fitment.requirement.min_experience, fitment.requirement.max_experience),
       locationCheck: {
         passed: locationAligned,
         summary: `${candidateLocation || 'Unspecified'} vs ${requiredLocation || 'Any'} (${fitment.requirement.work_mode || 'unspecified'}).`,

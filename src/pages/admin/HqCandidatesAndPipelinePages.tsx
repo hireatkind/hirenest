@@ -1,7 +1,7 @@
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { CandidateEmploymentSummary } from '../../components/domain/CandidateEmploymentSummary';
 import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmploymentPanel';
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useCallback, useState, useMemo, useRef } from 'react';
 import { ScheduleInterviewModal } from '../../components/domain/InterviewModals';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -28,7 +28,11 @@ import {
   ScoreBar,
 } from '../../components/domain/DomainBadges';
 import {
-  getOrBuildValidationRecord,
+  buildSubmissionValidationRecord,
+  isCurrentSubmissionMatch,
+  isVerifiedMatchSkill,
+  type SubmissionValidationRecord,
+  type SubmissionMatchSummary,
   fetchAllValidationRecordsFromBackend,
   DECISION_GATE_LABELS,
   DECISION_GATE_TONES,
@@ -52,6 +56,7 @@ import {
   fetchCandidateContacts,
   downloadResumeFile,
   fetchCandidateResumeFiles,
+  fetchLatestSubmissionResumeVersions,
   fetchMatchesForCandidate,
   overrideMatchScore,
   updateCandidateProfile,
@@ -1541,6 +1546,10 @@ export const HqSubmissionsPage: React.FC = () => {
   const [validFilter, setValidFilter] = useState('');
   const [decisionGateFilter, setDecisionGateFilter] = useState<RecruiterDecisionGate | ''>('');
   const [drawerSubId, setDrawerSubId] = useState<string | null>(initialSubId);
+  const [analyzedMatches, setAnalyzedMatches] = useState<Record<string, SubmissionMatchSummary>>({});
+  const trackAnalyzedMatch = useCallback((record: SubmissionValidationRecord) => {
+    setAnalyzedMatches((current) => ({ ...current, [record.submissionId]: record.matchSummary }));
+  }, []);
 
   // Sheet-style column filter state (client/requirement level, applied client-side)
   const [clientFilter, setClientFilter] = useState<Set<string>>(new Set());
@@ -1574,15 +1583,30 @@ export const HqSubmissionsPage: React.FC = () => {
     refetchOnWindowFocus: true,
   });
 
-  useQuery({
+  const { data: validations } = useQuery({
     queryKey: ['submission_validations_all'],
     queryFn: fetchAllValidationRecordsFromBackend,
     refetchInterval: 10000,
   });
+  const candidateIds = Array.from(new Set(data?.data.map((row) => row.candidate_id))).sort();
+  const latestVersions = useQuery({
+    queryKey: ['submission_resume_versions', profile?.id, candidateIds],
+    queryFn: () => fetchLatestSubmissionResumeVersions(candidateIds),
+    enabled: candidateIds.length > 0,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+  });
 
   const rows = (data?.data || []).map((sub) => {
-    const validation = getOrBuildValidationRecord(sub, null);
-    return { sub, validation };
+    const saved = validations?.[sub.id];
+    const validation = buildSubmissionValidationRecord(sub, saved);
+    const revision = latestVersions.data?.[sub.candidate_id];
+    const analyzed = analyzedMatches[sub.id];
+    const currentMatches = revision ? [analyzed, saved?.matchSummary]
+      .filter((match): match is SubmissionMatchSummary => Boolean(match && isCurrentSubmissionMatch(match, sub, revision)))
+      .sort((a, b) => b.lastAnalysisAt.localeCompare(a.lastAnalysisAt)) : [];
+    const match = revision ? currentMatches[0] : latestVersions.data ? validation.matchSummary : undefined;
+    return { sub, validation, match, revision };
   });
 
   // Build filter option lists from currently loaded data
@@ -1883,16 +1907,9 @@ export const HqSubmissionsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {filteredRows.map(({ sub, validation }) => {
-                  const matchedCount = validation.skill_evidence.filter(
-                    (s) =>
-                      s.status === 'matched_in_resume' ||
-                      s.status === 'candidate_confirmed' ||
-                      s.status === 'recruiter_verified'
-                  ).length;
-                  const gapCount = validation.skill_evidence.filter(
-                    (s) => s.status === 'not_found_in_resume' || s.status === 'unclear'
-                  ).length;
+                {filteredRows.map(({ sub, validation, match, revision }) => {
+                  const matchedCount = match?.skills.filter(isVerifiedMatchSkill).length ?? 0;
+                  const gapCount = (match?.skills.length ?? 0) - matchedCount;
                   const ratings = validation.validation_interview?.ratings;
                   const avgRating = ratings
                     ? (
@@ -1921,7 +1938,7 @@ export const HqSubmissionsPage: React.FC = () => {
                           {sub.candidates?.full_name || sub.candidate_id}
                         </Link>
                         <div className="text-[12px] font-mono text-[var(--text-tertiary)]">
-                          Resume {validation.resume_version_used}
+                          Resume {revision ? `v${revision.version_number}` : validation.resume_version_used}
                         </div>
                       </td>
                       <td>
@@ -1977,8 +1994,8 @@ export const HqSubmissionsPage: React.FC = () => {
                         </div>
                       </td>
                       <td>
-                        <div className="space-y-1">
-                          <ScoreBar score={validation.jd_match_percentage} />
+                        {match ? <div className="space-y-1">
+                          <ScoreBar score={match.jdMatchPercentage} />
                           <div className="text-[12px] font-mono text-[var(--text-secondary)]">
                             {matchedCount} matched ·{' '}
                             <span
@@ -1991,7 +2008,13 @@ export const HqSubmissionsPage: React.FC = () => {
                               {gapCount} gap/unclear
                             </span>
                           </div>
-                        </div>
+                        </div> : (
+                          <span className="text-[12px] text-[var(--text-secondary)]">
+                            {revision?.review_status === 'rejected' ? 'Resume rejected'
+                              : latestVersions.isError ? 'Match unavailable'
+                              : revision ? 'Open to analyze resume' : 'Checking resume'}
+                          </span>
+                        )}
                       </td>
                       <td>
                         {(() => {
@@ -2105,6 +2128,7 @@ export const HqSubmissionsPage: React.FC = () => {
         submissionId={drawerSubId}
         onClose={() => setDrawerSubId(null)}
         role={profile?.role || 'recruiter'}
+        onMatchAnalyzed={trackAnalyzedMatch}
       />
     </div>
   );

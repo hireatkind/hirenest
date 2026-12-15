@@ -360,6 +360,17 @@ export async function fetchLatestCandidateResume(candidateId: string) {
   return data;
 }
 
+export async function fetchLatestSubmissionResumeVersions(candidateIds: string[]) {
+  const { data, error } = await supabase
+    .from('candidate_evidence_documents')
+    .select('candidate_id,version_number,sha256,review_status')
+    .in('candidate_id', candidateIds)
+    .eq('document_kind', 'resume')
+    .eq('is_latest_candidate_submitted', true);
+  if (error) throw error;
+  return Object.fromEntries((data ?? []).map((row) => [row.candidate_id, row]));
+}
+
 export async function readCandidateResumeForMatch(
   document: NonNullable<Awaited<ReturnType<typeof fetchLatestCandidateResume>>>,
 ) {
