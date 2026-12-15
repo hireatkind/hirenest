@@ -1,7 +1,7 @@
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { CandidateEmploymentSummary } from '../../components/domain/CandidateEmploymentSummary';
 import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmploymentPanel';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { ScheduleInterviewModal } from '../../components/domain/InterviewModals';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -57,6 +57,7 @@ import {
   updateCandidateProfile,
   updateCandidateContacts,
   uploadCandidateResume,
+  reviewCandidateEvidenceDocument,
   reassignCandidateVendor,
 } from '../../api/candidates';
 import {
@@ -471,7 +472,11 @@ export const HqCandidateDetailPage: React.FC = () => {
     enabled: Boolean(id),
   });
 
+  const resumeInputRef = useRef<HTMLInputElement>(null);
   const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeReview, setResumeReview] = useState<{ id: string; fileName: string } | null>(null);
+  const [resumeReviewNote, setResumeReviewNote] = useState('');
+  const [savingResumeReview, setSavingResumeReview] = useState(false);
   const [selectedResumePath, setSelectedResumePath] = useState('');
   const { data: resumeFiles = [], isLoading: resumesLoading, error: resumesError } = useQuery({
     queryKey: ['candidate_resume_files', id, cand?.resume_path],
@@ -654,7 +659,8 @@ export const HqCandidateDetailPage: React.FC = () => {
     setUploadingResume(true);
     try {
       const hash = await computeFileSha256(file);
-      await uploadCandidateResume(cand.id, file, hash);
+      const path = await uploadCandidateResume(cand.id, file, hash);
+      setSelectedResumePath(path);
       toast({ title: 'Resume uploaded for review', tone: 'success' });
       queryClient.invalidateQueries({ queryKey: ['candidate_detail', id] });
       queryClient.invalidateQueries({ queryKey: ['candidate_resume_files', id] });
@@ -667,6 +673,32 @@ export const HqCandidateDetailPage: React.FC = () => {
       });
     } finally {
       setUploadingResume(false);
+    }
+  };
+
+  const handleAcceptResume = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!resumeReview || !resumeReviewNote.trim() || savingResumeReview) return;
+    setSavingResumeReview(true);
+    try {
+      await reviewCandidateEvidenceDocument({
+        documentId: resumeReview.id,
+        reviewStatus: 'accepted',
+        verificationStatus: 'evidence_uploaded',
+        reason: resumeReviewNote.trim(),
+      });
+      setResumeReview(null);
+      toast({ title: 'Resume accepted and made active', tone: 'success' });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['candidate_detail', id] }),
+        queryClient.invalidateQueries({ queryKey: ['candidate_resume_files', id] }),
+        queryClient.invalidateQueries({ queryKey: ['candidate_evidence_history', id] }),
+        queryClient.invalidateQueries({ queryKey: ['candidate_matches', id] }),
+      ]);
+    } catch (error) {
+      toast({ title: 'Could not accept resume', description: mapSupabaseError(error), tone: 'error' });
+    } finally {
+      setSavingResumeReview(false);
     }
   };
 
@@ -720,16 +752,24 @@ export const HqCandidateDetailPage: React.FC = () => {
                 {resumeBusy ? 'Loading resume…' : 'Download resume'}
               </Button>
             </>)}
-            <label className="inline-flex items-center gap-1.5 h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] leading-[16px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
-              <Upload strokeWidth={1.5} className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-              <span>{uploadingResume ? 'Uploading resume…' : cand.resume_path ? 'Upload new version' : 'Upload resume'}</span>
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx"
-                disabled={uploadingResume} onChange={handleReplaceResume}
-                className="hidden"
-              />
-            </label>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              loading={uploadingResume}
+              onClick={() => resumeInputRef.current?.click()}
+            >
+              <Upload strokeWidth={1.5} className="h-3.5 w-3.5" />
+              {uploadingResume ? 'Uploading resume…' : cand.resume_path ? 'Upload new version' : 'Upload resume'}
+            </Button>
+            <input
+              ref={resumeInputRef}
+              type="file"
+              accept=".pdf,.doc,.docx"
+              disabled={uploadingResume}
+              onChange={handleReplaceResume}
+              hidden
+            />
             {isAdmin && (
               <Button
                 size="sm"
@@ -760,12 +800,50 @@ export const HqCandidateDetailPage: React.FC = () => {
           <select id="candidate-resume-version" className="w-full min-w-0 rounded-md border border-[var(--border)] bg-[var(--bg)] p-2 text-sm"
             value={activeResume.storage_path} onChange={(event) => setSelectedResumePath(event.target.value)}>
             {resumeFiles.map((file) => <option key={file.id} value={file.storage_path}>
-              {file.file_name} · {file.review_status}{file.created_at ? ` · ${new Date(file.created_at).toLocaleDateString()}` : ''}
+              {file.version_number > 0 ? `v${file.version_number} · ` : ''}
+              {file.file_name} · {file.storage_path === cand.resume_path ? 'Active' : file.review_status === 'pending' ? 'Pending review' : file.review_status}
+              {file.created_at ? ` · ${new Date(file.created_at).toLocaleDateString()}` : ''}
             </option>)}
           </select>
-          <p className="text-sm text-[var(--text-secondary)]">Downloading a pending resume does not approve it or change the candidate’s matching score.</p>
+          {activeResume.review_status === 'pending' && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-[var(--text-secondary)]">Uploaded and awaiting recruiter review.</p>
+              <Button type="button" size="sm" onClick={() => {
+                setResumeReviewNote('');
+                setResumeReview({ id: activeResume.id, fileName: activeResume.file_name });
+              }}>
+                Accept resume
+              </Button>
+            </div>
+          )}
         </>}
       </section>
+      <Dialog
+        open={Boolean(resumeReview)}
+        onClose={() => { if (!savingResumeReview) setResumeReview(null); }}
+        title="Accept resume"
+      >
+        <form className="space-y-3" onSubmit={handleAcceptResume}>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Make {resumeReview?.fileName} the active resume for this candidate.
+          </p>
+          <Textarea
+            label="Review note"
+            value={resumeReviewNote}
+            onChange={(event) => setResumeReviewNote(event.target.value)}
+            required
+            rows={3}
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={savingResumeReview} onClick={() => setResumeReview(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={savingResumeReview} disabled={!resumeReviewNote.trim()}>
+              Accept and make active
+            </Button>
+          </div>
+        </form>
+      </Dialog>
       <CandidateEmploymentPanel candidateId={cand.id} />
 
       {/* Two columns at 1200px: main (~760px) + right rail (320px) */}
