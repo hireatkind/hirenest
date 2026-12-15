@@ -135,6 +135,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     let mounted = true;
+    let profileLoadTimer: ReturnType<typeof setTimeout> | undefined;
 
     supabase.auth.getSession().then(async ({ data: { session: initialSession } }) => {
       if (!mounted) return;
@@ -147,8 +148,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, currentSession) => {
+    } = supabase.auth.onAuthStateChange((event, currentSession) => {
       if (!mounted) return;
+      clearTimeout(profileLoadTimer);
       setSession(currentSession);
       if (event === 'SIGNED_OUT' || !currentSession?.user) {
         setWorkspace(null);
@@ -158,12 +160,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setLoading(false);
         return;
       }
-      await loadProfileAndOrg(currentSession.user.id, currentSession.access_token);
-      if (mounted) setLoading(false);
+      // Return before querying Supabase so auth notifications can release the session lock.
+      profileLoadTimer = setTimeout(async () => {
+        await loadProfileAndOrg(currentSession.user.id, currentSession.access_token);
+        if (mounted) setLoading(false);
+      }, 0);
     });
 
     return () => {
       mounted = false;
+      clearTimeout(profileLoadTimer);
       subscription.unsubscribe();
     };
   }, [loadProfileAndOrg, queryClient]);

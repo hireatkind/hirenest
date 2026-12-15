@@ -111,3 +111,52 @@ test('publishing and syncing share only with approved agencies and never write m
     globalThis.fetch = originalFetch;
   }
 });
+
+test('vendor requirements use direct results or an authenticated fallback and surface a double failure', async () => {
+  const originalFetch = globalThis.fetch;
+  const row = requirement('shared-it', 'it');
+  let directFails = false;
+  let catalogFails = false;
+  let catalogCalls = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), 'https://test.invalid');
+    if (url.pathname === '/api/requirements/governance-state') return Response.json({});
+    if (url.pathname === '/api/requirements/catalog') {
+      catalogCalls++;
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test-session');
+      return catalogFails ? Response.json({}, { status: 503 }) : Response.json({ requirements: [row] });
+    }
+    if (url.pathname.endsWith('/profiles')) {
+      return Response.json({ role: 'client_manager', status: 'active', org_id: otherOrg });
+    }
+    if (url.pathname.endsWith('/organizations')) {
+      return Response.json({ staffing_capabilities: ['IT'], engagement_models: ['C2C'] });
+    }
+    if (url.pathname.endsWith('/requirements')) {
+      assert.ok(init.signal);
+      return directFails ? Response.json({ message: 'Direct query failed' }, { status: 503 }) : Response.json([row]);
+    }
+    throw new Error(`Unexpected request ${url.pathname}`);
+  };
+
+  const { supabase } = await import('../src/lib/supabase.ts');
+  const { fetchRequirements } = await import('../src/api/requirements.ts');
+  const originalGetSession = supabase.auth.getSession;
+  try {
+    supabase.auth.getSession = async () => ({ data: { session: {
+      user: { id: 'partner-vendor-user' }, access_token: 'test-session',
+    } }, error: null });
+    assert.deepEqual((await fetchRequirements({ forVendor: true })).data, [row]);
+    assert.equal(catalogCalls, 0);
+
+    directFails = true;
+    assert.deepEqual((await fetchRequirements({ forVendor: true })).data, [row]);
+    assert.equal(catalogCalls, 1);
+
+    catalogFails = true;
+    await assert.rejects(fetchRequirements({ forVendor: true }), /Could not load requirements/);
+  } finally {
+    supabase.auth.getSession = originalGetSession;
+    globalThis.fetch = originalFetch;
+  }
+});

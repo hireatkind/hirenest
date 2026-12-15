@@ -2525,7 +2525,9 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     const caller = createClient(process.env.VITE_SUPABASE_URL!,process.env.VITE_SUPABASE_ANON_KEY!,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false}});
     const result = await caller.from('requirements').select('*, organizations:client_org_id(id,name)').order('created_at',{ascending:false}).limit(1000);
     if (result.error) { res.status(503).json({error:'Could not load authorised requirements.'}); return; }
-    let requirements = (result.data || []).filter(r => !isRequirementSoftDeleted(r));
+    let requirements = (result.data || []).filter(r =>
+      !enterpriseStore.deletedRequirements[r.id]?.isDeleted && !isRequirementSoftDeleted(r)
+    );
     if (auth.role.startsWith('vendor_')) {
       const { data: capabilities, error } = await caller.from('organizations')
         .select('staffing_capabilities,engagement_models').eq('id', auth.orgId)

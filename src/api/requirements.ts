@@ -30,6 +30,7 @@ import type {
 } from '../types/db';
 
 const DEFAULT_PAGE_SIZE = 25;
+const REQUIREMENT_REQUEST_TIMEOUT_MS = 8_000;
 
 type VendorRequirementScope = VendorRequirementCapabilities & { previewOrgId?: string };
 
@@ -39,17 +40,19 @@ export async function fetchCurrentVendorCapabilities(requireVendor = false): Pro
   if (sessionError) throw sessionError;
   if (!session) return requireVendor ? {} : null;
   const { data: profile, error: profileError } = await supabase.from('profiles')
-    .select('role, org_id, status').eq('id', session.user.id).maybeSingle();
+    .select('role, org_id, status').eq('id', session.user.id)
+    .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS)).maybeSingle();
   if (profileError) throw profileError;
   const isVendor = Boolean(profile?.role?.startsWith('vendor_'));
   const isActiveHq = profile?.status === 'active' && (profile.role === 'admin' || profile.role === 'recruiter');
   const previewOrgId = isActiveHq ? getVendorPreviewOrgId() : null;
-  if (!isVendor && !previewOrgId) return requireVendor ? {} : null;
+  if (!isVendor && !previewOrgId && !requireVendor) return null;
   const orgId = previewOrgId || profile?.org_id;
   if (profile?.status !== 'active' || !orgId) return {};
   const { data, error } = await supabase.from('organizations')
     .select('staffing_capabilities, engagement_models').eq('id', orgId)
-    .or('type.eq.vendor,strategic_partner_enabled.eq.true').eq('status', 'approved').maybeSingle();
+    .or('type.eq.vendor,strategic_partner_enabled.eq.true').eq('status', 'approved')
+    .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS)).maybeSingle();
   if (error) throw error;
   return { ...data, previewOrgId: previewOrgId ?? undefined };
 }
@@ -128,7 +131,7 @@ const inFlightClientCreateLocks = new Map<
 
 export async function hydrateDeletedRequirementsFromBackend(): Promise<void> {
   try {
-    const res = await fetch('/api/requirements/governance-state');
+    const res = await fetch('/api/requirements/governance-state', { signal: AbortSignal.timeout(3_000) });
     if (!res.ok) return;
     const data = await res.json();
     if (data && data.deletedRequirements && typeof data.deletedRequirements === 'object') {
@@ -200,20 +203,26 @@ export async function syncRequirementsCatalogWithBackend(
   }
 }
 
-async function fetchVendorCatalogFromBackend(vendorOrgId?: string): Promise<{
+async function fetchVendorCatalogFromBackend(vendorOrgId?: string, required = false): Promise<{
   requirements: Requirement[];
   shares: RequirementVendorShare[];
 }> {
   try {
     const qs = vendorOrgId ? `?vendorOrgId=${encodeURIComponent(vendorOrgId)}` : '';
-    const res = await fetch(`/api/requirements/catalog${qs}`);
-    if (!res.ok) return { requirements: [], shares: [] };
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error || !session?.access_token) throw new Error('Sign in again to load requirements.');
+    const res = await fetch(`/api/requirements/catalog${qs}`, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      signal: AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error('Could not load requirements. Please try again.');
     const data = await res.json();
     return {
       requirements: Array.isArray(data.requirements) ? (data.requirements as Requirement[]) : [],
       shares: Array.isArray(data.shares) ? (data.shares as RequirementVendorShare[]) : [],
     };
   } catch {
+    if (required) throw new Error('Could not load requirements. Please try again.');
     return { requirements: [], shares: [] };
   }
 }
@@ -412,12 +421,20 @@ export async function fetchRequirements(params: {
 
   let allRows: Requirement[] = [];
   try {
-    const { data, error } = await query;
+    const { data, error } = await (params.forVendor
+      ? query.abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS))
+      : query);
     if (error) throw error;
     allRows = (data || []) as Requirement[];
   } catch (err) {
-    if (!params.forVendor || capabilities?.previewOrgId) throw err;
-    console.warn('[HireNestOS] Direct requirements fetch failed, falling back to server catalog:', err);
+    if (!params.forVendor) throw err;
+    if (capabilities?.previewOrgId) throw new Error('Could not load requirements. Please try again.');
+    const catalog = await fetchVendorCatalogFromBackend(undefined, true);
+    allRows = catalog.requirements.filter((r) =>
+      (!params.clientOrgId || r.client_org_id === params.clientOrgId) &&
+      (params.isPublic === undefined || r.is_public === params.isPublic) &&
+      (!params.search?.trim() || r.title.toLowerCase().includes(params.search.trim().toLowerCase()))
+    );
   }
 
   // Filter out soft-deleted requirements before syncing or displaying in active lists
@@ -431,37 +448,8 @@ export async function fetchRequirements(params: {
     );
   }
 
-  // If querying for Vendor workspace, merge with backend published catalog so eligible open requirements are always visible
   if (params.forVendor) {
-    const backendCatalog = capabilities?.previewOrgId ? { requirements: [] } : await fetchVendorCatalogFromBackend();
-    const byId = new Map<string, Requirement>();
-    for (const r of allRows) {
-      if (!isRequirementSoftDeleted(r)) {
-        if (params.status && r.status !== params.status) continue;
-        if (r.status !== 'closed' && r.status !== 'filled') {
-          byId.set(r.id, r);
-        }
-      }
-    }
-    for (const r of backendCatalog.requirements) {
-      if (
-        !byId.has(r.id) &&
-        !isRequirementSoftDeleted(r)
-      ) {
-        if (params.status && r.status !== params.status) continue;
-        if (r.status !== 'closed' && r.status !== 'filled') {
-          if (
-            !params.search?.trim() ||
-            r.title.toLowerCase().includes(params.search.trim().toLowerCase())
-          ) {
-            byId.set(r.id, r);
-          }
-        }
-      }
-    }
-    allRows = Array.from(byId.values()).sort((a, b) =>
-      (b.created_at || '').localeCompare(a.created_at || '')
-    );
+    allRows = allRows.filter((r) => !isRequirementSoftDeleted(r) && r.status !== 'closed' && r.status !== 'filled');
   }
 
   let filtered = allRows.filter((req) => {
