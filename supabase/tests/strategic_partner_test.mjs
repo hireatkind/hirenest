@@ -98,6 +98,28 @@ await as(admin, () => q(`insert into public.requirements(id,client_org_id,title,
   [targetReq,otherClient,`INR|map=1:${otherClient}|cat=it`,admin]));
 await q("update requirements set status='open',opened_at=now() where id=$1",[targetReq]);
 
+const publicApplicant = crypto.randomUUID();
+await q("update requirements set is_public=true where id=$1", [targetReq]);
+await q("insert into auth.users (id,email,raw_user_meta_data) values($1,$2,$3)", [
+  publicApplicant, 'applicant@test.example',
+  { full_name: 'Synthetic Applicant', signup_intent: 'candidate', onboarding_version: '1',
+    onboarding: { phone: '9900000010', location: 'Pune', employment_type: 'FTE', currency: 'INR' } },
+]);
+const [applicant] = await q('select id from candidates where user_id=$1', [publicApplicant]);
+assert.ok(applicant);
+assert.deepEqual(await q('select id from candidate_matches where candidate_id=$1', [applicant.id]), []);
+await as(publicApplicant, async () => {
+  const [first] = await q('select public.apply_to_requirement($1) as result', [targetReq]);
+  const [retry] = await q('select public.apply_to_requirement($1) as result', [targetReq]);
+  assert.equal(first.result.status, 'created');
+  assert.equal(retry.result.status, 'duplicate');
+});
+assert.deepEqual(await q('select requirement_id from candidate_matches where candidate_id=$1', [applicant.id]),
+  [{ requirement_id: targetReq }]);
+assert.equal(await q("select current_setting('hirenest.defer_candidate_matches', true) as state").then(
+  ([row]) => row.state === 'on',
+), false);
+
 const sourced = await as(vendor, async () => {
   assert.ok((await q('select id from public.requirements where id=$1',[partnerReq])).length);
   await q('select public.acknowledge_requirement($1)',[partnerReq]);

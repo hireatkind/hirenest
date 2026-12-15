@@ -1,3 +1,4 @@
+import { publicApplicationReturnPath } from '../../lib/publicApplication';
 import { OnboardingFields } from '../../components/domain/OnboardingFields';
 import { cleanOnboarding, emptyOnboarding, validateOnboarding } from '../../lib/onboarding';
 import React, { useState, useEffect } from 'react';
@@ -958,6 +959,9 @@ export const SuspendedAccessPage: React.FC = () => {
 export const EmailConfirmedPage: React.FC = () => {
   const navigate = useNavigate();
   const { session, loading, homeRoute } = useAuth();
+  const [params] = useSearchParams();
+  const jobReturnPath = publicApplicationReturnPath(params.get('returnTo'));
+  const signInPath = jobReturnPath ? `/signin?${new URLSearchParams({ returnTo: jobReturnPath })}` : '/signin';
   const hash = typeof window !== 'undefined' ? window.location.hash : '';
   const failed = /error=|error_code=/.test(hash);
 
@@ -982,7 +986,7 @@ export const EmailConfirmedPage: React.FC = () => {
         <Button
           className="w-full"
           loading={loading && !failed}
-          onClick={() => navigate(!failed && session ? homeRoute : '/signin', { replace: true })}
+          onClick={() => navigate(!failed && session ? jobReturnPath || homeRoute : signInPath, { replace: true })}
         >
           {!failed && session ? 'Continue to HireNest' : 'Go to sign in'}
         </Button>

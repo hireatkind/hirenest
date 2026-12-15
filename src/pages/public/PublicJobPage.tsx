@@ -1,4 +1,5 @@
 import { OnboardingFields } from '../../components/domain/OnboardingFields';
+import { isApplicationTimeout, publicApplicationReturnPath } from '../../lib/publicApplication';
 import { cleanOnboarding, emptyOnboarding, validateOnboarding } from '../../lib/onboarding';
 import React, { useEffect, useMemo, useState } from 'react';
 import { RequirementRibbon } from '../../components/domain/RequirementRibbon';
@@ -62,7 +63,7 @@ export const PublicJobPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { session, profile, refreshProfile } = useAuth();
+  const { session, profile, refreshProfile, loading: authLoading } = useAuth();
   const [applyOpen, setApplyOpen] = useState(false);
 
   // Route state may carry job data from the short-link resolver (bypasses RLS)
@@ -111,10 +112,10 @@ export const PublicJobPage: React.FC = () => {
   // If the visitor arrives with ?apply=1 (e.g. after an external auth
   // redirect), re-open the apply modal automatically.
   useEffect(() => {
-    if (!job) return;
+    if (!job || authLoading) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('apply') === '1' && !(job.status && job.status !== 'open')) setApplyOpen(true);
-  }, [job]);
+  }, [job, authLoading]);
 
   const handleShare = async () => {
     const url = window.location.href;
@@ -385,7 +386,7 @@ export const PublicJobPage: React.FC = () => {
 // the dedicated sign-in/sign-up pages, so no parallel auth path exists.
 // ---------------------------------------------------------------------
 
-type ApplyStep = 'role_select' | 'choice' | 'signin' | 'signup' | 'applying' | 'done' | 'wrong_role';
+type ApplyStep = 'role_select' | 'choice' | 'signin' | 'signup' | 'applying' | 'retry' | 'confirm_email' | 'done' | 'wrong_role';
 type ApplyRole = 'candidate' | 'vendor' | 'freelancer';
 
 const ApplyModal: React.FC<{
@@ -405,6 +406,7 @@ const ApplyModal: React.FC<{
   const [onboarding,setOnboarding]=useState({...emptyOnboarding});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [alreadySubmitted, setAlreadySubmitted] = useState(false);
 
   // Reset to the right starting step whenever the modal opens.
   useEffect(() => {
@@ -426,11 +428,17 @@ const ApplyModal: React.FC<{
     setStep('applying');
     setError(null);
     try {
-      await applyToRequirementRpc(job.id);
+      const result = await applyToRequirementRpc(job.id);
+      if (result?.status !== 'created' && result?.status !== 'duplicate') {
+        throw new Error('Could not confirm the application. Please try again.');
+      }
+      setAlreadySubmitted(result.status === 'duplicate');
       setStep('done');
     } catch (e) {
-      setError(mapSupabaseError(e));
-      setStep('choice');
+      setError(isApplicationTimeout(e)
+        ? 'The application took too long to confirm. Try again to check whether it was received.'
+        : mapSupabaseError(e));
+      setStep('retry');
     }
   };
 
@@ -443,10 +451,10 @@ const ApplyModal: React.FC<{
         password,
       });
       if (signInErr) throw signInErr;
-      await refreshProfile();
       await submitApplication();
+      void refreshProfile();
     } catch (e) {
-      setError(mapSupabaseError(e));
+      setError(isApplicationTimeout(e) ? 'Sign-in timed out. Please try again.' : mapSupabaseError(e));
     } finally {
       setLoading(false);
     }
@@ -462,7 +470,9 @@ const ApplyModal: React.FC<{
         email: cleanEmail,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/email-confirmed`,
+          emailRedirectTo: `${window.location.origin}/email-confirmed?${new URLSearchParams({
+            returnTo: publicApplicationReturnPath(window.location.pathname) || '',
+          })}`,
           data: {
             full_name: fullName.trim(),
             signup_intent: 'candidate',
@@ -488,15 +498,16 @@ const ApplyModal: React.FC<{
       } else if (signUpErr) {
         throw signUpErr;
       } else if (!data.session) {
-        setError('Check your email inbox to confirm your account, then sign in to apply.');
-        setLoading(false);
+        setStep('confirm_email');
         return;
       }
 
-      await refreshProfile();
       await submitApplication();
+      void refreshProfile();
     } catch (e) {
-      setError(mapSupabaseError(e));
+      setError(isApplicationTimeout(e)
+        ? 'Account setup took too long to confirm. Check your email first. If you already have an account, sign in to finish applying.'
+        : mapSupabaseError(e));
     } finally {
       setLoading(false);
     }
@@ -504,7 +515,8 @@ const ApplyModal: React.FC<{
 
   const title =
     step === 'done'
-      ? 'Application submitted'
+      ? alreadySubmitted ? 'Application already received' : 'Application submitted'
+      : step === 'confirm_email' ? 'Confirm your email'
       : step === 'wrong_role'
         ? 'Candidate account required'
         : step === 'applying'
@@ -521,6 +533,26 @@ const ApplyModal: React.FC<{
             className="h-6 w-6 rounded-full border-2 border-t-transparent animate-spin"
             style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
           />
+        </div>
+      )}
+
+      {step === 'retry' && (
+        <div className="space-y-3 py-3">
+          <p role="alert" className="text-sm text-[var(--status-danger)]">{error}</p>
+          <Button type="button" className="w-full" onClick={() => void submitApplication()}>
+            Retry application
+          </Button>
+        </div>
+      )}
+
+      {step === 'confirm_email' && (
+        <div className="space-y-3 py-3">
+          <p className="text-sm text-[var(--text-secondary)]">
+            Open the confirmation link in your email to return to this job and finish applying.
+          </p>
+          <Button type="button" variant="outline" className="w-full" onClick={() => setStep('signin')}>
+            Sign in after confirming
+          </Button>
         </div>
       )}
 
@@ -708,6 +740,14 @@ const ApplyModal: React.FC<{
               <Button size="md" type="submit" className="w-full" disabled={loading}>
                 {loading ? 'Creating account…' : 'Create account & apply'}
               </Button>
+              {error && (
+                <Button type="button" variant="outline" className="w-full" onClick={() => {
+                  setError(null);
+                  setStep('signin');
+                }}>
+                  Sign in &amp; apply
+                </Button>
+              )}
               <button
                 type="button"
                 className="w-full py-2 text-xs text-center"
