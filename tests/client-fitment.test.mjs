@@ -27,6 +27,14 @@ test('shared fitment and resume are scoped to the selected client submission', a
   let signed = 0;
   let revoked = false;
   let auditEvents = 0;
+  const revisions = {
+    'candidate/v2.doc': { version_number: 2, review_status: 'accepted', file_name: 'v2.doc',
+      storage_path: 'candidate/v2.doc', sha256: '2'.repeat(64),
+      parsed_claims: { parseSource: 'document_text', current_title: 'Data Engineer', skills: ['SQL'], total_experience_years: 4 } },
+    'candidate/v3.doc': { version_number: 3, review_status: 'pending', file_name: 'v3.doc',
+      storage_path: 'candidate/v3.doc', sha256: '3'.repeat(64),
+      parsed_claims: { parseSource: 'document_text', current_title: 'Data Engineer', skills: ['Microsoft Fabric'], total_experience_years: 5 } },
+  };
   globalThis.setInterval = (...args) => realInterval(...args).unref();
   globalThis.fetch = (input, init) => {
     const url = new URL(input);
@@ -58,6 +66,17 @@ test('shared fitment and resume are scoped to the selected client submission', a
       case '/rest/v1/submission_assessments':
         assert.doesNotMatch(url.searchParams.get('select'), /recruiter_notes|reviewed_by/);
         return Response.json({ recruiter_match_pct: 65 });
+      case '/rest/v1/candidate_evidence_documents': {
+        assert.equal(bearer, 'test-service-key');
+        assert.equal(url.searchParams.get('candidate_id'), 'eq.candidate');
+        assert.equal(url.searchParams.get('document_kind'), 'eq.resume');
+        const path = url.searchParams.get('storage_path').slice(3);
+        assert.equal(path, candidate.resume_path);
+        return Response.json(revisions[path] ?? null);
+      }
+      case '/storage/v1/object/authenticated/resumes/candidate/v2.doc':
+      case '/storage/v1/object/authenticated/resumes/candidate/v3.doc':
+        return new Response('Synthetic resume');
       case '/rest/v1/privacy_acknowledgements':
         return Response.json(revoked ? { action: 'withdrawn' } : null);
       case '/rest/v1/privacy_audit_events':
@@ -129,6 +148,26 @@ test('shared fitment and resume are scoped to the selected client submission', a
     }
     assert.equal(signed, 2);
     assert.equal(auditEvents, 2);
+
+    candidate.resume_path = 'candidate/v2.doc';
+    const v2 = await load('client');
+    assert.equal(v2.status, 200);
+    const approvedV2 = await v2.json();
+    assert.equal(approvedV2.resumeVersion, 2);
+    assert.deepEqual(approvedV2.match.matched_skills, ['SQL']);
+    assert.deepEqual(approvedV2.match.unproven_skills, ['Microsoft Fabric']);
+    assert.doesNotMatch(JSON.stringify(approvedV2), /storage_path|parsed_claims|Synthetic resume/);
+
+    candidate.resume_path = 'candidate/v3.doc';
+    assert.equal((await load('client')).status, 404);
+    revisions['candidate/v3.doc'].review_status = 'accepted';
+    const v3 = await load('client');
+    assert.equal(v3.status, 200);
+    const approvedV3 = await v3.json();
+    assert.equal(approvedV3.resumeVersion, 3);
+    assert.deepEqual(approvedV3.match.matched_skills, ['Microsoft Fabric']);
+    assert.deepEqual(approvedV3.match.unproven_skills, ['SQL']);
+
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;

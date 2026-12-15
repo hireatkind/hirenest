@@ -72,13 +72,14 @@ export async function fetchSubmissions(params: {
   return { data: rawList, count: count || 0 };
 }
 
-export async function fetchSubmissionById(id: string, clientOrgId?: string | null): Promise<Submission | null> {
-  if (clientOrgId === null) return null;
+export async function fetchSubmissionById(id: string, clientOrgId?: string | null, vendorOrgId?: string | null): Promise<Submission | null> {
+  if (clientOrgId === null || vendorOrgId === null) return null;
   let query = supabase.from('submissions')
     .select(clientOrgId ? CLIENT_SUBMISSION_FIELDS : INTERNAL_SUBMISSION_FIELDS).eq('id', id);
   if (clientOrgId) {
     query = query.eq('requirements.client_org_id', clientOrgId).not('shared_with_client_at', 'is', null);
   }
+  if (vendorOrgId) query = query.eq('vendor_org_id', vendorOrgId);
   const { data, error } = await query.maybeSingle().overrideTypes<Submission, { merge: false }>();
   if (error) throw error;
   return data && (!clientOrgId || isSubmissionApprovedForClientVisibility(data, clientOrgId)) ? data : null;
@@ -122,13 +123,16 @@ export async function fetchClientResumeDownload(submissionId: string, clientOrgI
   return result.url;
 }
 
-export async function fetchClientSubmissionFitment(submissionId: string, clientOrgId: string): Promise<{
+export interface ClientSubmissionFitment {
+  resumeVersion?: number | null;
   match: CandidateMatch;
   candidate: Pick<Candidate, 'full_name' | 'current_title' | 'location' | 'total_experience_years'>;
   requirement: Pick<Requirement, 'title' | 'location' | 'work_mode' | 'min_experience' | 'max_experience'>;
   assessment: Pick<SubmissionAssessment, 'recruiter_match_pct' | 'recruiter_matched_skills' |
     'recruiter_missing_skills' | 'reviewed_at'> | null;
-}> {
+}
+
+export async function fetchClientSubmissionFitment(submissionId: string, clientOrgId: string): Promise<ClientSubmissionFitment> {
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
   if (!data.session) throw new Error('Sign in to view the shared scorecard.');
@@ -137,7 +141,8 @@ export async function fetchClientSubmissionFitment(submissionId: string, clientO
     headers: { Authorization: `Bearer ${data.session.access_token}` },
   });
   if (!response.ok) {
-    throw new Error(response.status === 404 ? 'Shared candidate scorecard not found.' : 'Could not load the shared scorecard.');
+    const result = await response.json().catch(() => null);
+    throw new Error(result?.error || 'Could not load the shared scorecard.');
   }
   return response.json();
 }

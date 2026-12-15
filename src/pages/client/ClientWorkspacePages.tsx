@@ -1127,6 +1127,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
     queryKey: ['client_submission_fitment', profile?.org_id, fitmentSubmissionId],
     queryFn: () => fetchClientSubmissionFitment(fitmentSubmissionId!, profile!.org_id!),
     enabled: Boolean(fitmentSubmissionId && profile?.org_id),
+    staleTime: 0,
     retry: false,
   });
 

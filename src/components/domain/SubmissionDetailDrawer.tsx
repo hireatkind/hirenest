@@ -50,6 +50,7 @@ import {
 } from './InterviewModals';
 import {
   fetchSubmissionById,
+  fetchClientSubmissionFitment,
   fetchSubmissionStageHistory,
   fetchSubmissionClarifications,
   submitClarificationResponseRpc,
@@ -70,6 +71,7 @@ import {
   VALIDATION_STAGE_LABELS,
   VALIDATION_STAGE_ORDER,
   buildSubmissionValidationRecord,
+  applyClientResumeFitment,
   fetchSubmissionValidationApi,
   saveSubmissionValidationApi,
   type SkillEvidenceStatus,
@@ -145,6 +147,8 @@ export const SubmissionDetailDrawer: React.FC<{
   const isClient = role === 'client_manager' || role === 'client_member';
   const clientOrgId = isClient ? profile?.org_id ?? null : undefined;
   const isVendor = role === 'vendor_admin' || role === 'vendor_recruiter';
+  const vendorOrgId = isVendor ? profile?.org_id ?? null : undefined;
+  const canMatchNewest = isHq || isVendor;
   const isCandidate = role === 'candidate';
   const canRequestClarification = isHq || isVendor;
 
@@ -191,8 +195,8 @@ export const SubmissionDetailDrawer: React.FC<{
   const [followUpResponseNotes, setFollowUpResponseNotes] = useState('');
   const [activeClarificationId, setActiveClarificationId] = useState('');
   const { data: submission, isLoading } = useQuery({
-    queryKey: ['submission_detail', submissionId, clientOrgId],
-    queryFn: () => fetchSubmissionById(submissionId!, clientOrgId),
+    queryKey: ['submission_detail', submissionId, clientOrgId, vendorOrgId],
+    queryFn: () => fetchSubmissionById(submissionId!, clientOrgId, vendorOrgId),
     enabled: Boolean(submissionId),
   });
 
@@ -240,28 +244,42 @@ export const SubmissionDetailDrawer: React.FC<{
   });
 
   const latestResume = useQuery({
-    queryKey: ['latest_resume_for_matching', submission?.candidate_id, profile?.id],
+    queryKey: ['latest_resume_for_matching', submission?.candidate_id, profile?.id, vendorOrgId],
     queryFn: () => fetchLatestCandidateResume(submission!.candidate_id),
-    enabled: Boolean(submissionId && submission?.candidate_id && isHq),
+    enabled: Boolean(submissionId && submission?.candidate_id && canMatchNewest),
     refetchInterval: 15_000,
     refetchOnWindowFocus: true,
   });
   const latestResumeInput = useQuery({
     queryKey: ['resume_matching_input', latestResume.data?.id, latestResume.data?.review_status, profile?.id],
     queryFn: () => readCandidateResumeForMatch(latestResume.data!),
-    enabled: Boolean(submissionId && isHq && latestResume.data),
+    enabled: Boolean(submissionId && canMatchNewest && latestResume.data),
     retry: false,
   });
-  const resumeMatchInput = isHq ? latestResumeInput.data : undefined;
-  const resumeMatchLoading = isHq && (latestResume.isPending || Boolean(latestResume.data && latestResumeInput.isPending));
-  const resumeMatchError = isHq ? latestResume.error || latestResumeInput.error : null;
-  const resumeScoreIsCurrent = !resumeMatchInput || (
-    valRecord?.matchSummary.resumeVersion === `v${resumeMatchInput.version}` &&
-    valRecord.matchSummary.resumeHashPrefix === resumeMatchInput.hash.slice(0, 10)
-  );
+  const resumeMatchInput = canMatchNewest ? latestResumeInput.data : undefined;
+  const clientFitment = useQuery({
+    queryKey: ['client_submission_fitment', clientOrgId, submissionId],
+    queryFn: () => fetchClientSubmissionFitment(submissionId!, clientOrgId!),
+    enabled: Boolean(submission && clientOrgId && isClient),
+    refetchOnWindowFocus: true,
+    staleTime: 0,
+    retry: false,
+  });
+  const approvedFitment = isClient ? clientFitment.data : undefined;
+  const resumeMatchLoading = canMatchNewest
+    ? latestResume.isPending || Boolean(latestResume.data && latestResumeInput.isPending)
+    : isClient && clientFitment.isPending;
+  const resumeMatchError = canMatchNewest ? latestResume.error || latestResumeInput.error : isClient ? clientFitment.error : null;
+  const clientVersionLabel = approvedFitment?.resumeVersion ? `v${approvedFitment.resumeVersion}` : 'Shared profile';
+  const resumeScoreIsCurrent = approvedFitment
+    ? valRecord?.matchSummary.resumeVersion === clientVersionLabel
+    : !resumeMatchInput || (
+        valRecord?.matchSummary.resumeVersion === `v${resumeMatchInput.version}` &&
+        valRecord.matchSummary.resumeHashPrefix === resumeMatchInput.hash.slice(0, 10)
+      );
 
   useEffect(() => {
-    if (!isHq || !submission?.candidate_id) return;
+    if (!canMatchNewest || !submission?.candidate_id) return;
     const refreshResume = (event: Event) => {
       if ((event as CustomEvent<{ candidateId: string }>).detail?.candidateId !== submission.candidate_id) return;
       void queryClient.invalidateQueries({ queryKey: ['latest_resume_for_matching', submission.candidate_id] });
@@ -269,7 +287,7 @@ export const SubmissionDetailDrawer: React.FC<{
     };
     window.addEventListener('hirenest:resume-evidence-uploaded', refreshResume);
     return () => window.removeEventListener('hirenest:resume-evidence-uploaded', refreshResume);
-  }, [isHq, submission?.candidate_id, queryClient]);
+  }, [canMatchNewest, submission?.candidate_id, queryClient]);
 
   const activeResumeVersion = evidenceDocuments.find((doc) =>
     doc.document_kind === 'resume' && doc.review_status === 'accepted' &&
@@ -290,7 +308,10 @@ export const SubmissionDetailDrawer: React.FC<{
     }
     if (resumeMatchLoading || resumeMatchError) return;
     let cancelled = false;
-    fetchSubmissionValidationApi(submission, resumeMatchInput).then((loaded) => {
+    const loadValidation = approvedFitment
+      ? Promise.resolve(buildSubmissionValidationRecord(submission))
+      : fetchSubmissionValidationApi(submission, resumeMatchInput);
+    loadValidation.then((loaded) => {
       if (!cancelled) {
         let finalRecord = loaded;
         if (!loaded.matchSummary?.skills || loaded.matchSummary.skills.length === 0) {
@@ -315,6 +336,7 @@ export const SubmissionDetailDrawer: React.FC<{
             };
           }
         }
+        if (approvedFitment) finalRecord = applyClientResumeFitment(finalRecord, approvedFitment);
         valRecordRef.current = finalRecord;
         setValRecord(finalRecord);
         setFollowUpResponseNotes(finalRecord.followUp.responseNotes || '');
@@ -323,7 +345,7 @@ export const SubmissionDetailDrawer: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [submission, resumeMatchInput, resumeMatchLoading, resumeMatchError]);
+  }, [submission, resumeMatchInput, resumeMatchLoading, resumeMatchError, approvedFitment]);
 
   useEffect(() => {
     if (initialTab) {
@@ -1281,10 +1303,10 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
         <div className="space-y-3">
           <ErrorState
             message={mapSupabaseError(resumeMatchError)}
-            onRetry={() => { void (latestResume.error ? latestResume.refetch() : latestResumeInput.refetch()); }}
+            onRetry={() => { void (isClient ? clientFitment.refetch() : latestResume.error ? latestResume.refetch() : latestResumeInput.refetch()); }}
           />
-          {submission && (
-            <Link className="text-sm underline" to={`/${role}/candidates/${submission.candidate_id}`}>
+          {submission && !isClient && (
+            <Link className="text-sm underline" to={`/${isVendor ? 'vendor' : role}/candidates/${submission.candidate_id}`}>
               Open candidate resume files
             </Link>
           )}
@@ -1387,7 +1409,9 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <span className="font-mono tabular-nums text-[18px] font-semibold text-[var(--text-primary)]">
-                    {isVendor
+                    {isClient && approvedFitment?.assessment?.recruiter_match_pct != null
+                      ? `${approvedFitment.assessment.recruiter_match_pct}%`
+                      : isVendor
                       ? valRecord.validationInterview.status === 'completed'
                         ? `${avgRecruiterScore || '4.5'} / 5.0`
                         : 'Under Review'
@@ -2413,7 +2437,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                       Open candidate to upload a new resume version
                     </Link>
                     <p className="text-[var(--text-secondary)]">
-                      After upload, HireNest uses the latest revision for the recruiter’s match score and skill gaps.
+                      After upload, the newest revision determines the match score and skill gaps in the vendor and recruiter views.
                     </p>
                   </div>
                 )}

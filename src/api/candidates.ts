@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { createResumeMatchInput, hasResumeExtraction } from '../lib/resumeMatch';
 import { buildSafeResumeStoragePath } from '../lib/hash';
 import { extractStructuredFieldsFromText, parseResumeFile } from '../lib/resumeParser';
 import {
@@ -369,26 +370,13 @@ export async function readCandidateResumeForMatch(
   const { readResumeText } = await import('../lib/resumeText');
   const text = await readResumeText(new Uint8Array(await file.arrayBuffer())).catch(() => '');
   const saved = document.parsed_claims;
-  const hasSavedExtraction = (saved?.parseSource === 'document_text' || saved?.parseSource === 'ai_and_document') &&
-    Array.isArray(saved.skills);
-  const parsed = hasSavedExtraction ? saved : text.trim()
-    ? extractStructuredFieldsFromText(text, file.name)
-    : await parseResumeFile(file, AbortSignal.timeout(15_000));
-  const skills: string[] = (parsed.skills as unknown[]).filter((skill): skill is string => typeof skill === 'string');
+  const parsed = hasResumeExtraction(saved) ? saved : text.trim()
+    ? { ...extractStructuredFieldsFromText(text, file.name) }
+    : { ...await parseResumeFile(file, AbortSignal.timeout(15_000)) };
   if (parsed.parseSource !== 'document_text' && parsed.parseSource !== 'ai_and_document') {
     throw new Error(`Could not read resume v${document.version_number}. Upload a text-based PDF or Word file.`);
   }
-  return {
-    version: document.version_number,
-    hash: document.sha256,
-    path: document.storage_path,
-    title: typeof parsed.current_title === 'string' ? parsed.current_title : '',
-    summary: typeof parsed.summary === 'string' ? parsed.summary : '',
-    skills,
-    text,
-    location: typeof parsed.location === 'string' ? parsed.location : null,
-    years: typeof parsed.total_experience_years === 'number' ? parsed.total_experience_years : null,
-  };
+  return createResumeMatchInput(document, parsed, text);
 }
 
 export async function fetchCandidateMatchHistory(candidateId: string, requirementId: string) {

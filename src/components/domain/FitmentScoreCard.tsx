@@ -329,6 +329,7 @@ interface FitmentScoreCardProps {
   /** admin or recruiter → can download; vendor → view only */
   canDownload: boolean;
   showMatchEvidence?: boolean;
+  resumeVersion?: number | null;
 }
 
 export const FitmentScoreCard: React.FC<FitmentScoreCardProps> = ({
@@ -341,6 +342,7 @@ export const FitmentScoreCard: React.FC<FitmentScoreCardProps> = ({
   clientName,
   canDownload,
   showMatchEvidence = false,
+  resumeVersion,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
@@ -386,7 +388,7 @@ export const FitmentScoreCard: React.FC<FitmentScoreCardProps> = ({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Fitment Scorecard"
+      title={resumeVersion ? `Fitment Scorecard · Approved resume v${resumeVersion}` : "Fitment Scorecard"}
       description={
         canDownload
           ? 'Download and share with the client. Includes AI score, dimension breakdown, skill gaps, and recruiter screening assessment.'

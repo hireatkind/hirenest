@@ -8,8 +8,9 @@ import {
   requestClarificationRpc,
   resolveClarificationRpc,
   transitionSubmissionRpc,
+  type ClientSubmissionFitment,
 } from '../api/submissions';
-import type { readCandidateResumeForMatch } from '../api/candidates';
+import { candidateForResumeMatch, type ResumeMatchInput } from './resumeMatch';
 import { supabase } from './supabase';
 
 export type SkillEvidenceStatus =
@@ -401,26 +402,14 @@ function buildDefaultQuestionsForSkills(
   });
 }
 
-type ResumeForMatch = Awaited<ReturnType<typeof readCandidateResumeForMatch>>;
-
 export function buildSubmissionValidationRecord(
   submission: Submission,
   existing?: SubmissionValidationRecord | null,
-  resume?: ResumeForMatch | null,
+  resume?: ResumeMatchInput | null,
 ): SubmissionValidationRecord {
   const req = submission.requirements;
   const profile = submission.candidates;
-  const cand = resume && profile ? {
-    ...profile,
-    current_title: resume.title,
-    summary: resume.summary,
-    skills: resume.skills,
-    parsed_data: resume.text ? { resume_text: resume.text } : null,
-    resume_hash: resume.hash,
-    resume_path: resume.path,
-    location: resume.location,
-    total_experience_years: resume.years,
-  } : profile;
+  const cand = resume && profile ? candidateForResumeMatch(profile, resume) : profile;
   const resumeVersion = resume ? `v${resume.version}` : existing?.matchSummary?.resumeVersion || 'v1.0';
   const resumeChanged = Boolean(resume && (
     existing?.matchSummary?.resumeVersion !== resumeVersion ||
@@ -761,7 +750,7 @@ export function getOrBuildValidationRecord(
 
 export async function fetchSubmissionValidationApi(
   submission: Submission,
-  resume?: ResumeForMatch,
+  resume?: ResumeMatchInput,
 ): Promise<SubmissionValidationRecord> {
   const localMap = loadLocalValidationMap();
   const localCached = localMap[submission.id];
@@ -796,6 +785,54 @@ export async function fetchSubmissionValidationApi(
   return built;
 }
 
+export function applyClientResumeFitment(
+  record: SubmissionValidationRecord,
+  fitment: ClientSubmissionFitment,
+): SubmissionValidationRecord {
+  const { match } = fitment;
+  const source = fitment.resumeVersion ? `approved resume v${fitment.resumeVersion}` : 'shared profile';
+  const matched = new Set(match.matched_skills || []);
+  const missing = match.unproven_skills || [];
+  const skills: SkillEvidenceItem[] = record.matchSummary.skills.map(({ skill, category }) => ({
+    skill, category,
+    status: matched.has(skill) ? 'matched' : 'not_found',
+    resumeSection: fitment.resumeVersion ? 'Approved resume' : 'Shared profile',
+    evidenceSnippet: matched.has(skill)
+      ? `Evidence appears in the ${source}.`
+      : `Evidence for this skill was not found in the ${source}.`,
+  }));
+  const years = fitment.candidate.total_experience_years;
+  const minimum = fitment.requirement.min_experience;
+  const candidateLocation = fitment.candidate.location;
+  const requiredLocation = fitment.requirement.location;
+  const locationAligned = fitment.requirement.work_mode === 'remote' || !requiredLocation ||
+    !candidateLocation || candidateLocation.toLowerCase().includes(requiredLocation.toLowerCase().split(',')[0].trim());
+  return hydrateCompatFields({
+    ...record,
+    matchSummary: {
+      ...record.matchSummary,
+      jdMatchPercentage: match.computed_score,
+      skillScore: match.skill_score ?? 0,
+      experienceScore: match.experience_score ?? 0,
+      domainScore: match.domain_score ?? 0,
+      seniorityScore: match.seniority_score ?? 0,
+      skills,
+      experienceCheck: {
+        passed: years != null && years >= minimum,
+        summary: years == null ? 'Experience unspecified in approved resume.' : match.experience_note || `${years} years of experience.`,
+      },
+      locationCheck: {
+        passed: locationAligned,
+        summary: `${candidateLocation || 'Unspecified'} vs ${requiredLocation || 'Any'} (${fitment.requirement.work_mode || 'unspecified'}).`,
+      },
+      parsingWarnings: missing.length ? [`Skills to verify: ${missing.join(', ')}.`] : [],
+      lastAnalysisAt: match.calculated_at,
+      resumeVersion: fitment.resumeVersion ? `v${fitment.resumeVersion}` : 'Shared profile',
+      resumeHashPrefix: 'approved',
+    },
+  });
+}
+
 export function clarificationRequestInstructions(followUp: SubmissionValidationRecord['followUp']): string {
   const instructions = followUp.recruiterInstructions?.trim() || 'Clarification requested';
   if (followUp.routeType !== 'vendor' || !['updated_resume', 'project_evidence'].includes(followUp.requestType)) {
@@ -803,7 +840,7 @@ export function clarificationRequestInstructions(followUp: SubmissionValidationR
   }
   return [
     instructions,
-    'In HireNestOS, open Candidates, select this candidate, and choose Upload new version. The recruiter’s submission match uses the latest uploaded resume version and recalculates the score and skill gaps from that file.',
+    'In HireNestOS, open Candidates, select this candidate, and choose Upload new version. HireNest uses the latest uploaded resume version to recalculate the submission score and skill gaps for your team and the recruiter.',
   ].join('\n\n');
 }
 

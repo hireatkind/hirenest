@@ -8,6 +8,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import WordExtractor from 'word-extractor';
 import { readResumeText } from './src/lib/resumeText';
+import { candidateForResumeMatch, createResumeMatchInput, hasResumeExtraction } from './src/lib/resumeMatch';
 import dotenv from 'dotenv';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { computeFineTunedCandidateMatch, decomposeCompoundSkills } from './src/lib/matchingEngine';
@@ -2779,6 +2780,9 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     };
     const requirement = submission.requirements!;
     const candidate = submission.candidates!;
+    let scoredCandidate = candidate;
+    let resumeVersion: number | null = null;
+    let resumeReviewedAt: string | null = null;
     try {
       const [storedMatch, assessment] = await Promise.all([
         caller.from('candidate_matches').select('id, override_score, calculated_at')
@@ -2790,9 +2794,47 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       if (storedMatch.error) throw storedMatch.error;
       if (assessment.error) throw assessment.error;
 
+      const path = candidate.resume_path;
+      if (path && path.startsWith(`${candidate.id}/`) && !path.split('/').some(part => !part || part === '.' || part === '..')) {
+        const admin = getSupabaseAdmin();
+        if (!admin) { res.status(503).json({ error: 'Could not check the approved resume.' }); return; }
+        const [consent, evidence] = await Promise.all([
+          admin.from('privacy_acknowledgements').select('action').eq('subject_ref', `cand_${candidate.id}`)
+            .order('timestamp', { ascending: false }).limit(1).maybeSingle(),
+          admin.from('candidate_evidence_documents')
+            .select('version_number, sha256, storage_path, review_status, reviewed_at, parsed_claims, file_name')
+            .eq('candidate_id', candidate.id).eq('document_kind', 'resume').eq('storage_path', path).maybeSingle(),
+        ]);
+        if (consent.error) throw consent.error;
+        if (evidence.error) throw evidence.error;
+        if (consent.data?.action === 'withdrawn') {
+          res.status(403).json({ error: 'This resume is no longer available for matching.' });
+          return;
+        }
+        const approved = evidence.data;
+        if (approved) {
+          if (approved.review_status !== 'accepted') {
+            res.status(404).json({ error: 'The shared resume is awaiting approval.' });
+            return;
+          }
+          const { data: file } = await admin.storage.from('resumes').download(path);
+          const text = file ? await extractTextFromResumeBuffer(Buffer.from(await file.arrayBuffer())) : '';
+          const claims = approved.parsed_claims;
+          const parsed = hasResumeExtraction(claims) ? claims : { ...extractStructuredFieldsFromText(text, approved.file_name) };
+          if (!hasResumeExtraction(parsed)) {
+            res.status(422).json({ error: `Could not read approved resume v${approved.version_number} for matching.` });
+            return;
+          }
+          const resume = createResumeMatchInput(approved, parsed, text);
+          scoredCandidate = candidateForResumeMatch(candidate, resume);
+          resumeVersion = resume.version;
+          resumeReviewedAt = approved.reviewed_at;
+        }
+      }
+
       const evaluated = computeFineTunedCandidateMatch(
         { ...requirement, skills: decomposeCompoundSkills(requirement.skills || []) },
-        candidate, storedMatch.data,
+        scoredCandidate, storedMatch.data,
       );
       const match: CandidateMatch = {
         id: storedMatch.data?.id || submission.id,
@@ -2809,7 +2851,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
         experience_note: evaluated.experience_note,
         evidence: null,
         engine_version: 'v2.2-4d-weighted',
-        calculated_at: storedMatch.data?.calculated_at ?? new Date().toISOString(),
+        calculated_at: resumeReviewedAt ?? storedMatch.data?.calculated_at ?? new Date().toISOString(),
         override_score: storedMatch.data?.override_score ?? null,
         override_reason: null,
         overridden_by: null,
@@ -2817,10 +2859,11 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       };
       res.json({
         match,
+        resumeVersion,
         assessment: assessment.data,
         candidate: {
-          full_name: candidate.full_name, current_title: candidate.current_title,
-          location: candidate.location, total_experience_years: candidate.total_experience_years,
+          full_name: candidate.full_name, current_title: scoredCandidate.current_title,
+          location: scoredCandidate.location, total_experience_years: scoredCandidate.total_experience_years,
         },
         requirement: {
           title: requirement.title, location: requirement.location, work_mode: requirement.work_mode,
