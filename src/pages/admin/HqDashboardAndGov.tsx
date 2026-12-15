@@ -1,3 +1,4 @@
+import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { StrategicPartnerSettings } from '../../components/domain/StrategicPartnerSettings';
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
 import { RegistrationReviewDetails } from '../../components/domain/RegistrationReviewDetails';
@@ -100,10 +101,12 @@ export const HqDashboardPage: React.FC = () => {
     queryFn: fetchAdminDashboardSummary,
   });
 
+  const cacheScope = requirementListScope(profile);
   const { data: recentReqs } = useQuery({
-    queryKey: ['requirements', 'dashboard_overview'],
+    staleTime: requirementListRefresh.staleTime,
+    queryKey: ['requirements', 'dashboard_overview', cacheScope],
     // Canonical list (deduped, soft-deleted removed): the single source for every number below.
-    queryFn: () => fetchRequirements({ page: 1, pageSize: 1000 }),
+    queryFn: () => fetchRequirements({ page: 1, pageSize: 1000, forVendor: false, cacheScope }),
   });
 
   const { data: allHqSubs } = useQuery({

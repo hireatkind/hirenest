@@ -1,3 +1,4 @@
+import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { VendorCommercialSummary, VendorPaymentTermsCard } from '../../components/domain/VendorCommercialSummary';
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { supabase } from '../../lib/supabase';
@@ -162,15 +163,16 @@ function buildCandidateMatchRecord(requirement: Requirement, candidate: Candidat
 
 // 1. Vendor Dashboard
 export const VendorDashboardPage: React.FC = () => {
-  const { profile } = useAuth();
+  const { profile, isImpersonating } = useAuth();
   const navigate = useNavigate();
   const [quickFilter, setQuickFilter] = useState<PipelineQuickFilter>('all');
 
+  const cacheScope = requirementListScope(profile, isImpersonating);
   const { data: reqsData } = useQuery({
-    queryKey: ['vendor_requirements', profile?.org_id, 1, ''],
-    queryFn: () => fetchRequirements({ page: 1, pageSize: 100, forVendor: true }),
-    refetchInterval: 8000,
-    refetchOnWindowFocus: true,
+    ...requirementListRefresh,
+    queryKey: ['vendor_requirements', cacheScope, 1, ''],
+    queryFn: () => fetchRequirements({ page: 1, pageSize: 100, forVendor: true, cacheScope }),
+    enabled: Boolean(cacheScope),
   });
 
   const { data: shares = [] } = useQuery({
@@ -636,7 +638,7 @@ export const VendorDashboardPage: React.FC = () => {
 
 // 2. Vendor Open Requirements Pipeline Page
 export const VendorRequirementsPage: React.FC = () => {
-  const { profile } = useAuth();
+  const { profile, isImpersonating } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
@@ -651,11 +653,12 @@ export const VendorRequirementsPage: React.FC = () => {
   const [employmentFilter, setEmploymentFilter] = usePersistedState<string>(fk('employment'), '');
   const [viewMode, setViewMode] = usePersistedState<'cards' | 'table'>(fk('view'), 'cards');
 
+  const cacheScope = requirementListScope(profile, isImpersonating);
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['vendor_requirements', profile?.org_id, page, search],
-    queryFn: () => fetchRequirements({ page, pageSize: 100, search, forVendor: true }),
-    refetchInterval: 8000,
-    refetchOnWindowFocus: true,
+    ...requirementListRefresh,
+    queryKey: ['vendor_requirements', cacheScope, page, search],
+    queryFn: () => fetchRequirements({ page, pageSize: 100, search, forVendor: true, cacheScope }),
+    enabled: Boolean(cacheScope),
   });
 
   const { data: shares = [] } = useQuery({
@@ -809,9 +812,13 @@ export const VendorRequirementsPage: React.FC = () => {
           )}
         </div>
       )}
+      {data && error && (
+        <ErrorState message="Could not refresh the list. Showing the last loaded requirements." onRetry={() => refetch()} />
+      )}
+
       {isLoading ? (
         <TableSkeleton rows={5} cols={5} />
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorState message={mapSupabaseError(error)} onRetry={() => refetch()} />
       ) : !allRequirements.length ? (
         <div className="space-y-4">

@@ -3,6 +3,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import type { AppRole, Organization, Profile } from '../types/db';
+import { clearRequirementListCache } from '../lib/requirementListRefresh';
 import { ORGANIZATION_PREVIEW_KEY } from './organizationPreview';
 
 interface PartnerWorkspaceAccess {
@@ -153,6 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearTimeout(profileLoadTimer);
       setSession(currentSession);
       if (event === 'SIGNED_OUT' || !currentSession?.user) {
+        clearRequirementListCache();
         setWorkspace(null);
         setProfile(null);
         setOrganization(null);
@@ -213,6 +215,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = useCallback(async () => {
     stopImpersonating();
+    clearRequirementListCache();
     queryClient.clear();
     await supabase.auth.signOut();
     setSession(null);

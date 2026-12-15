@@ -46,7 +46,6 @@ import {
 } from '../api/notifications';
 import { fetchMyPendingFeedback } from '../api/interviews';
 import { fetchSubscriptionDashboard } from '../api/subscriptions';
-import { fetchRequirements, syncAllOpenRequirementsWithVendors } from '../api/requirements';
 import { ROLE_LABELS, formatRelativeTime } from '../lib/format';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { AiAssistantDrawer } from '../components/domain/AiAssistantDrawer';
@@ -196,34 +195,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       document.documentElement.classList.remove('dark');
     }
   }, [darkMode]);
-
-  // Automatically ensure existing requirements created by HQ or Client are published ('open')
-  // and shared with all vendor organizations + backend catalog so vendor workspaces see them immediately.
-  useEffect(() => {
-    if ((!isHq && !isClient) || !profile?.id) return;
-    let cancelled = false;
-    const runSync = async () => {
-      if (isHq) {
-        await syncAllOpenRequirementsWithVendors({ recomputeExisting: false });
-      } else if (isClient) {
-        await fetchRequirements({ page: 1, pageSize: 100 });
-      }
-      if (!cancelled) {
-        queryClient.invalidateQueries({ queryKey: ['requirements'] });
-        queryClient.invalidateQueries({ queryKey: ['requirement_detail'] });
-        queryClient.invalidateQueries({ queryKey: ['requirement_shares'] });
-        queryClient.invalidateQueries({ queryKey: ['approved_vendors'] });
-        queryClient.invalidateQueries({ queryKey: ['vendor_requirements'] });
-        queryClient.invalidateQueries({ queryKey: ['vendor_shares'] });
-      }
-    };
-    runSync().catch(() => {
-      // Non-blocking background sync
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [isHq, isClient, profile?.id, queryClient]);
 
   // Keyboard shortcuts: Cmd/Ctrl+J for Assistant (non-candidates), Cmd/Ctrl+K for global search
   useEffect(() => {

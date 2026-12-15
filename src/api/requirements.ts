@@ -1,3 +1,4 @@
+import { refreshRequirementRows } from '../lib/requirementListRefresh';
 import { supabase } from '../lib/supabase';
 import { getVendorPreviewOrgId } from '../auth/organizationPreview';
 import { matchesVendorCapabilities, type VendorRequirementCapabilities } from '../lib/vendorRequirementEligibility';
@@ -31,6 +32,8 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 25;
 const REQUIREMENT_REQUEST_TIMEOUT_MS = 8_000;
+const REQUIREMENT_ROW_FIELDS = '*, organizations:client_org_id(id, name)';
+const REQUIREMENT_VERSION_FIELDS = 'id, updated_at, organizations:client_org_id(id, name)';
 
 type VendorRequirementScope = VendorRequirementCapabilities & { previewOrgId?: string };
 
@@ -57,14 +60,21 @@ export async function fetchCurrentVendorCapabilities(requireVendor = false): Pro
   return { ...data, previewOrgId: previewOrgId ?? undefined };
 }
 
-export function queryRequirementsForScope(scope: VendorRequirementScope | null) {
-  const fields = '*, organizations:client_org_id(id, name)';
-  if (!scope?.previewOrgId) return supabase.from('requirements').select(fields);
+export function queryRequirementsForScope(
+  scope: VendorRequirementScope | null,
+  fields: typeof REQUIREMENT_ROW_FIELDS | typeof REQUIREMENT_VERSION_FIELDS = REQUIREMENT_ROW_FIELDS,
+) {
+  const table = supabase.from('requirements');
+  const versionsOnly = fields === REQUIREMENT_VERSION_FIELDS;
+  if (!scope?.previewOrgId) {
+    return versionsOnly ? table.select(REQUIREMENT_VERSION_FIELDS) : table.select(REQUIREMENT_ROW_FIELDS);
+  }
 
-  // An internal session can read all requirements. Constrain previews to the
-  // selected vendor's active shares, just as a real vendor session is scoped by RLS.
-  return supabase.from('requirements')
-    .select('*, organizations:client_org_id(id, name), preview_share:requirement_vendor_shares!inner(vendor_org_id)')
+  // HQ previews still need an explicit active share filter.
+  const preview = versionsOnly
+    ? table.select(`${REQUIREMENT_VERSION_FIELDS}, preview_share:requirement_vendor_shares!inner(vendor_org_id)`)
+    : table.select(`${REQUIREMENT_ROW_FIELDS}, preview_share:requirement_vendor_shares!inner(vendor_org_id)`);
+  return preview
     .eq('preview_share.vendor_org_id', scope.previewOrgId)
     .is('preview_share.revoked_at', null)
     .in('status', ['open', 'on_hold', 'closed', 'filled']);
@@ -402,28 +412,49 @@ export async function fetchRequirements(params: {
   mappingFilter?: 'all' | 'mapped' | 'unmapped';
   forVendor?: boolean;
   includeDeleted?: boolean;
+  cacheScope?: string | null;
 }): Promise<{ data: Requirement[]; count: number }> {
   const page = params.page || 1;
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
+  const search = params.search?.trim();
 
-  await hydrateDeletedRequirementsFromBackend();
+  if (!params.cacheScope) await hydrateDeletedRequirementsFromBackend();
   const capabilities = params.forVendor === false ? null : await fetchCurrentVendorCapabilities(params.forVendor);
 
-  let query = queryRequirementsForScope(capabilities)
-    .order('created_at', { ascending: false });
-
-  if (params.clientOrgId) query = query.eq('client_org_id', params.clientOrgId);
-  if (params.status) query = query.eq('status', params.status);
-  if (params.isPublic !== undefined) query = query.eq('is_public', params.isPublic);
-  if (params.search?.trim()) {
-    query = query.ilike('title', `%${params.search.trim()}%`);
-  }
-
-  let allRows: Requirement[] = [];
-  try {
-    const { data, error } = await query.abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS));
+  const scopedQuery = (fields?: typeof REQUIREMENT_VERSION_FIELDS) => {
+    let query = queryRequirementsForScope(capabilities, fields)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
+    if (params.clientOrgId) query = query.eq('client_org_id', params.clientOrgId);
+    if (params.status) query = query.eq('status', params.status);
+    if (params.isPublic !== undefined) query = query.eq('is_public', params.isPublic);
+    if (search) query = query.ilike('title', `%${search}%`);
+    return query;
+  };
+  const readRows = async (ids?: string[]) => {
+    const query = scopedQuery();
+    const { data, error } = await (ids ? query.in('id', ids) : query)
+      .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS));
     if (error) throw error;
-    allRows = (data || []) as Requirement[];
+    return (data || []) as Requirement[];
+  };
+
+  let allRows: Requirement[];
+  try {
+    if (params.cacheScope) {
+      const key = JSON.stringify([
+        params.cacheScope, params.forVendor, capabilities?.previewOrgId,
+        params.clientOrgId, params.status || null, params.isPublic, search || null,
+      ]);
+      allRows = await refreshRequirementRows(key, readRows, async () => {
+        const { data, error } = await scopedQuery(REQUIREMENT_VERSION_FIELDS)
+          .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS));
+        if (error) throw error;
+        return (data || []) as Pick<Requirement, 'id' | 'updated_at' | 'organizations'>[];
+      });
+    } else {
+      allRows = await readRows();
+    }
   } catch (err) {
     if (!params.forVendor) throw err;
     if (capabilities?.previewOrgId) throw new Error('Could not load requirements. Please try again.');
@@ -440,7 +471,7 @@ export async function fetchRequirements(params: {
     allRows = allRows.filter((r) => !isRequirementSoftDeleted(r));
   }
 
-  if (allRows.length > 0 && !capabilities) {
+  if (allRows.length > 0 && !capabilities && !params.cacheScope) {
     void syncRequirementsCatalogWithBackend(
       allRows.filter((r) => !isRequirementSoftDeleted(r))
     );

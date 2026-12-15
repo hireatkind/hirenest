@@ -1,3 +1,4 @@
+import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
 import React, { useMemo, useState } from 'react';
@@ -91,14 +92,18 @@ export const ClientDashboardPage: React.FC = () => {
   const { profile, isImpersonating } = useAuth();
   const navigate = useNavigate();
 
+  const cacheScope = requirementListScope(profile, isImpersonating);
   const { data: openReqs } = useQuery({
-    queryKey: ['client_open_reqs', profile?.org_id],
+    staleTime: requirementListRefresh.staleTime,
+    queryKey: ['client_open_reqs', cacheScope],
     queryFn: () =>
       fetchRequirements({
         clientOrgId: profile?.org_id || undefined,
         onlyClientMapped: true,
         status: 'open',
         page: 1,
+        forVendor: false,
+        cacheScope,
       }),
     enabled: Boolean(profile?.org_id),
   });
@@ -331,7 +336,7 @@ export const ClientDashboardPage: React.FC = () => {
 
 // 2. Client Requirements List Page
 export const ClientRequirementsPage: React.FC = () => {
-  const { profile } = useAuth();
+  const { profile, isImpersonating } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -360,12 +365,16 @@ export const ClientRequirementsPage: React.FC = () => {
   >({});
   const [consolidatingAll, setConsolidatingAll] = useState(false);
 
+  const cacheScope = requirementListScope(profile, isImpersonating);
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['client_requirements', profile?.org_id, page, status, search],
+    ...requirementListRefresh,
+    queryKey: ['client_requirements', cacheScope, page, status, search],
     queryFn: () =>
       fetchRequirements({
         page,
         pageSize: 100,
+        forVendor: false,
+        cacheScope,
         clientOrgId: profile?.org_id || undefined,
         onlyClientMapped: true,
         status,
@@ -536,9 +545,13 @@ export const ClientRequirementsPage: React.FC = () => {
         />
       </div>
 
+      {data && error && (
+        <ErrorState message="Could not refresh the list. Showing the last loaded requirements." onRetry={() => refetch()} />
+      )}
+
       {isLoading ? (
         <TableSkeleton rows={5} cols={5} />
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorState message={mapSupabaseError(error)} onRetry={() => refetch()} />
       ) : !rows.length ? (
         <EmptyState

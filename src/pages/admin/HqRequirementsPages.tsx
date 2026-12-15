@@ -1,3 +1,4 @@
+import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { usePersistedState } from '../../lib/usePersistedState';
@@ -229,12 +230,15 @@ export const HqRequirementsListPage: React.FC = () => {
   const [consolidatingGroupKey, setConsolidatingGroupKey] = useState<string | null>(null);
   const [consolidatingAll, setConsolidatingAll] = useState(false);
 
+  const cacheScope = requirementListScope(profile);
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['requirements', page, status, clientOrgId, publicFilter, mappingFilter, search],
+    ...requirementListRefresh,
+    queryKey: ['requirements', cacheScope, page, status, clientOrgId, publicFilter, mappingFilter, search],
     queryFn: () =>
       fetchRequirements({
         page,
         pageSize: 500,
+        cacheScope,
         forVendor: false,
         status,
         clientOrgId: clientOrgId || undefined,
