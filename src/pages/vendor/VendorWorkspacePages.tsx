@@ -77,6 +77,7 @@ import {
   updateCandidateProfile,
   updateCandidateContacts,
   uploadCandidateResume,
+  fetchCandidateEvidenceHistory,
   getResumeSignedUrl,
   fetchMatchesForRequirement,
   fetchMatchesForCandidate,
@@ -1876,6 +1877,15 @@ export const VendorCandidateDetailPage: React.FC = () => {
     enabled: Boolean(id),
   });
 
+  const { data: resumeEvidence = [] } = useQuery({
+    queryKey: ['candidate_evidence_history', id],
+    queryFn: () => fetchCandidateEvidenceHistory(id!),
+    enabled: Boolean(id),
+  });
+  const pendingResume = resumeEvidence.find((doc) =>
+    doc.document_kind === 'resume' && doc.is_latest_candidate_submitted && doc.review_status === 'pending'
+  );
+
   const { data: contacts } = useQuery({
     queryKey: ['vendor_candidate_contacts', id],
     queryFn: () => fetchCandidateContacts(id!),
@@ -1935,6 +1945,7 @@ export const VendorCandidateDetailPage: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [linkedin, setLinkedin] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
 
   const startEdit = () => {
     if (!cand) return;
@@ -1986,30 +1997,34 @@ export const VendorCandidateDetailPage: React.FC = () => {
 
   const handleReplaceResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !cand) return;
+    e.target.value = '';
+    if (!file || !cand || uploadingResume) return;
     const err = validateResumeFile(file);
     if (err) {
       toast({ title: 'Invalid resume file', description: err, tone: 'error' });
       return;
     }
+    setUploadingResume(true);
     try {
       const hash = await computeFileSha256(file);
       await uploadCandidateResume(cand.id, file, hash);
-      toast({ title: 'Resume uploaded', tone: 'success' });
+      toast({ title: 'Resume uploaded for review', tone: 'success' });
       queryClient.invalidateQueries({ queryKey: ['vendor_candidate_detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['candidate_evidence_history', id] });
     } catch (uploadErr) {
       toast({
         title: 'Resume upload failed',
         description: mapSupabaseError(uploadErr),
         tone: 'error',
       });
+    } finally {
+      setUploadingResume(false);
     }
   };
 
-  const handleViewResume = async () => {
-    if (!cand?.resume_path) return;
+  const handleViewResume = async (path: string) => {
     try {
-      const url = await getResumeSignedUrl(cand.resume_path);
+      const url = await getResumeSignedUrl(path);
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (err) {
       toast({
@@ -2119,16 +2134,21 @@ export const VendorCandidateDetailPage: React.FC = () => {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {cand.resume_path && (
-              <Button size="sm" variant="outline" onClick={handleViewResume}>
+              <Button size="sm" variant="outline" onClick={() => handleViewResume(cand.resume_path!)}>
                 View resume
               </Button>
             )}
+            {pendingResume && (
+              <Button size="sm" variant="outline" onClick={() => handleViewResume(pendingResume.storage_path)}>
+                View v{pendingResume.version_number} (pending review)
+              </Button>
+            )}
             <label className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
-              <span>{cand.resume_path ? 'Replace resume' : 'Upload resume'}</span>
+              <span>{uploadingResume ? 'Uploading resume…' : cand.resume_path ? 'Upload new version' : 'Upload resume'}</span>
               <input
                 type="file"
                 accept=".pdf,.doc,.docx"
-                onChange={handleReplaceResume}
+                disabled={uploadingResume} onChange={handleReplaceResume}
                 className="hidden"
               />
             </label>

@@ -234,6 +234,11 @@ export const SubmissionDetailDrawer: React.FC<{
     enabled: Boolean(submission?.candidate_id),
   });
 
+  const activeResumeVersion = evidenceDocuments.find((doc) =>
+    doc.document_kind === 'resume' && doc.review_status === 'accepted' &&
+    doc.storage_path === submission?.candidates?.resume_path
+  )?.version_number;
+
   const { data: matchHistory = [] } = useQuery({
     queryKey: ['candidate_match_history', submission?.candidate_id, submission?.requirement_id],
     queryFn: () => fetchCandidateMatchHistory(submission!.candidate_id, submission!.requirement_id),
@@ -2325,7 +2330,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                       : 'Candidate Clarification Response & Updated Resume Evidence'}
                   </h3>
                   <span className="text-[12px] font-mono text-[var(--text-tertiary)]">
-                    Current version: {valRecord.matchSummary.resumeVersion}
+                    Active resume: {activeResumeVersion ? `v${activeResumeVersion}` : valRecord.matchSummary.resumeVersion}
                   </span>
                 </div>
 

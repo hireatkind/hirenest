@@ -1100,6 +1100,7 @@ export const CandidateProfilePage: React.FC = () => {
   const [openToContract, setOpenToContract] = useState<boolean>(false);
   const [domainCategory, setDomainCategory] = useState<'it' | 'non_it'>('it');
   const [saving, setSaving] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
 
   useEffect(() => {
     if (myCandidate) {
@@ -1174,16 +1175,18 @@ export const CandidateProfilePage: React.FC = () => {
 
   const handleReplaceResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !myCandidate) return;
+    e.target.value = '';
+    if (!file || !myCandidate || uploadingResume) return;
     const err = validateResumeFile(file);
     if (err) {
       toast({ title: 'Invalid file', description: err, tone: 'error' });
       return;
     }
+    setUploadingResume(true);
     try {
       const hash = await computeFileSha256(file);
       await uploadCandidateResume(myCandidate.id, file, hash);
-      await recordPrivacyAcknowledgementApi({
+      void recordPrivacyAcknowledgementApi({
         subjectRef: `cand_${myCandidate.id}`,
         subjectName: myCandidate.full_name || 'Candidate',
         noticeId: 'HN-DPDP-NOTICE-2026-V2',
@@ -1202,6 +1205,8 @@ export const CandidateProfilePage: React.FC = () => {
         description: mapSupabaseError(uploadErr),
         tone: 'error',
       });
+    } finally {
+      setUploadingResume(false);
     }
   };
 
@@ -1313,8 +1318,8 @@ export const CandidateProfilePage: React.FC = () => {
             View resume
           </Button>
           <label className="inline-flex min-h-9 items-center rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--focus-border)]">
-            {resumePathToView ? 'Upload new version' : 'Upload resume'}
-            <input type="file" accept=".pdf,.doc,.docx" onChange={handleReplaceResume} className="sr-only" />
+            {uploadingResume ? 'Uploading resume…' : resumePathToView ? 'Upload new version' : 'Upload resume'}
+            <input type="file" accept=".pdf,.doc,.docx" disabled={uploadingResume} onChange={handleReplaceResume} className="sr-only" />
           </label>
           <label className="inline-flex min-h-9 items-center rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-3 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--focus-border)]">
             Upload supporting document

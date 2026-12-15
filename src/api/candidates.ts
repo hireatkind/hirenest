@@ -250,33 +250,6 @@ export async function uploadCandidateResume(
         ? signature[0] === 0xd0 && signature[1] === 0xcf && signature[2] === 0x11 && signature[3] === 0xe0
         : false;
   if (!validSignature) throw new Error('The file contents do not match a supported PDF, DOC, or DOCX file.');
-  const storagePath = buildSafeResumeStoragePath(candidateId, file.name);
-  const { error: uploadError } = await supabase.storage
-    .from('resumes')
-    .upload(storagePath, file, {
-      cacheControl: '3600',
-      upsert: false,
-    });
-  if (uploadError) throw uploadError;
-
-  // Preserve parsed claims as pending evidence; never overwrite the accepted
-  // candidate profile or allow a candidate claim to increase a match score.
-  let parsedClaims: Record<string, unknown> = {};
-  if (options.documentKind !== 'supporting' && options.reparse !== false) {
-    try {
-      const parsed = await parseResumeFile(file);
-      parsedClaims = {
-        ...parsed,
-        email: undefined,
-        phone: undefined,
-        linkedin_url: undefined,
-        parsed_at: new Date().toISOString(),
-      };
-    } catch {
-      parsedClaims = {};
-    }
-  }
-
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) throw authError || new Error('Sign in to upload evidence.');
   const { data: actor, error: actorError } = await supabase
@@ -299,7 +272,6 @@ export async function uploadCandidateResume(
       'Confirm that this resume was provided by the candidate or that the candidate authorised you to upload it.'
     ));
   if (!candidateAuthorized) {
-    await supabase.storage.from('resumes').remove([storagePath]);
     throw new Error('Candidate authorisation is required before uploading this resume.');
   }
 
@@ -307,6 +279,35 @@ export async function uploadCandidateResume(
     : actorRole.startsWith('vendor_') ? 'vendor_portal'
       : actorRole === 'admin' || actorRole === 'hq_admin' ? 'admin_portal'
         : 'recruiter_portal';
+  // Preserve parsed claims as pending evidence; never overwrite the accepted
+  // candidate profile or allow a candidate claim to increase a match score.
+  let parsedClaims: Record<string, unknown> = {};
+  if (options.documentKind !== 'supporting' && options.reparse !== false) {
+    try {
+      const parsed = await parseResumeFile(file, AbortSignal.timeout(12_000));
+      parsedClaims = {
+        ...parsed,
+        email: undefined,
+        phone: undefined,
+        linkedin_url: undefined,
+        parsed_at: new Date().toISOString(),
+      };
+    } catch {
+      parsedClaims = {};
+    }
+  }
+
+  // Browsers can leave the MIME type blank for Word files. Use the verified signature.
+  const mimeType = ascii.startsWith('%PDF-') ? 'application/pdf'
+    : signature[0] === 0x50 ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : 'application/msword';
+  const storagePath = buildSafeResumeStoragePath(candidateId, file.name);
+  const uploadBody = file.type === mimeType ? file : file.slice(0, file.size, mimeType);
+  const { error: uploadError } = await supabase.storage
+    .from('resumes')
+    .upload(storagePath, uploadBody, { cacheControl: '3600', upsert: false });
+  if (uploadError) throw uploadError;
+
   const { error: registerError } = await supabase.rpc('register_candidate_evidence_document', {
     p_candidate_id: candidateId,
     p_submission_id: options.submissionId ?? null,
@@ -314,7 +315,7 @@ export async function uploadCandidateResume(
     p_document_kind: options.documentKind || 'resume',
     p_storage_path: storagePath,
     p_file_name: file.name,
-    p_mime_type: file.type || 'application/octet-stream',
+    p_mime_type: mimeType,
     p_file_size_bytes: file.size,
     p_sha256: resumeHash,
     p_source_channel: sourceChannel,

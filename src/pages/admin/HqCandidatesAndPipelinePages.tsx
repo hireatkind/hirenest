@@ -421,6 +421,7 @@ export const HqCandidateDetailPage: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [linkedin, setLinkedin] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
 
   const [resumePreview, setResumePreview] = useState<{ url: string; fileName: string; isPdf: boolean } | null>(null);
   React.useEffect(() => () => {
@@ -643,24 +644,29 @@ export const HqCandidateDetailPage: React.FC = () => {
 
   const handleReplaceResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !cand) return;
+    e.target.value = '';
+    if (!file || !cand || uploadingResume) return;
     const err = validateResumeFile(file);
     if (err) {
       toast({ title: 'Invalid resume file', description: err, tone: 'error' });
       return;
     }
+    setUploadingResume(true);
     try {
       const hash = await computeFileSha256(file);
       await uploadCandidateResume(cand.id, file, hash);
-      toast({ title: 'Resume uploaded', tone: 'success' });
+      toast({ title: 'Resume uploaded for review', tone: 'success' });
       queryClient.invalidateQueries({ queryKey: ['candidate_detail', id] });
       queryClient.invalidateQueries({ queryKey: ['candidate_resume_files', id] });
+      queryClient.invalidateQueries({ queryKey: ['candidate_evidence_history', id] });
     } catch (uploadErr) {
       toast({
         title: 'Resume upload failed',
         description: mapSupabaseError(uploadErr),
         tone: 'error',
       });
+    } finally {
+      setUploadingResume(false);
     }
   };
 
@@ -716,11 +722,11 @@ export const HqCandidateDetailPage: React.FC = () => {
             </>)}
             <label className="inline-flex items-center gap-1.5 h-7 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12px] leading-[16px] font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-hover)]">
               <Upload strokeWidth={1.5} className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-              <span>{cand.resume_path ? 'Replace resume' : 'Upload resume'}</span>
+              <span>{uploadingResume ? 'Uploading resume…' : cand.resume_path ? 'Upload new version' : 'Upload resume'}</span>
               <input
                 type="file"
                 accept=".pdf,.doc,.docx"
-                onChange={handleReplaceResume}
+                disabled={uploadingResume} onChange={handleReplaceResume}
                 className="hidden"
               />
             </label>

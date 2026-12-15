@@ -122,6 +122,24 @@ await as(vendor, async () => assert.deepEqual(await clarificationAlerts(), [{ us
 await as(partnerVendorOnly, async () => assert.deepEqual(await clarificationAlerts(), []));
 
 
+const oldResumePath = sourced.candidate + '/original.pdf';
+const newResumePath = sourced.candidate + '/revised.pdf';
+await q("update public.candidates set resume_path=$2, resume_hash=repeat('1',64) where id=$1",
+  [sourced.candidate, oldResumePath]);
+const revisionId = await as(vendor, async () => {
+  const [revision] = await q(`select public.register_candidate_evidence_document(
+    $1,$2,null,'resume',$3,'revised.pdf','application/pdf',500,repeat('2',64),
+    'vendor_portal',true,'{}'::jsonb
+  ) as id`, [sourced.candidate, sourced.submission, newResumePath]);
+  assert.deepEqual(await q(
+    'select version_number, review_status from public.candidate_evidence_documents where id=$1', [revision.id],
+  ), [{ version_number: 2, review_status: 'pending' }]);
+  return revision.id;
+});
+assert.equal((await q('select resume_path from candidates where id=$1', [sourced.candidate]))[0].resume_path, oldResumePath);
+await as(admin, () => q("select public.review_candidate_evidence_document($1,'accepted','evidence_uploaded','Revised resume reviewed')", [revisionId]));
+assert.equal((await q('select resume_path from candidates where id=$1', [sourced.candidate]))[0].resume_path, newResumePath);
+
 const [vendorShare] = await q('select id from requirement_vendor_shares where requirement_id=$1 and vendor_org_id=$2',[partnerReq,vendorOrg]);
 await db.exec('set role service_role');
 assert.equal((await q('select public.vendor_reminder_recipient($1) as email',[vendorShare.id]))[0].email,'team@vendor.example');
