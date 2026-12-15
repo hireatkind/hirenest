@@ -66,6 +66,10 @@ class Query {
       error: null,
     };
   }
+  abortSignal(signal) {
+    assert.equal(signal.aborted, false);
+    return this;
+  }
   single() {
     return this.execute(true);
   }
@@ -79,6 +83,16 @@ class Query {
 globalThis.__requirementsSupabase = {
   from: (table) => new Query(table),
   auth: { getSession: async () => ({ data: { session: null } }) },
+  rpc: (name, params) => ({
+    abortSignal(signal) {
+      assert.equal(name, 'set_requirement_status');
+      assert.equal(signal.aborted, false);
+      if (params.p_requirement_id === 'confirmed') {
+        rows.set('confirmed', { id: 'confirmed', status: params.p_status });
+      }
+      return Promise.resolve({ error: { code: '57014', message: 'statement timeout' }, status: 504 });
+    },
+  }),
 };
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url) => ({
@@ -206,6 +220,18 @@ try {
     await api.updateRequirement(created.id, { ...payload, skills: ["SQL"], min_experience: 5 });
     assert.deepEqual(writes[0].skills, ["SQL"]);
     assert.equal(writes[0].min_experience, 5);
+  });
+  await test("a timed-out status write is checked before asking the admin to retry", async () => {
+    reset();
+    rows.set('confirmed', { id: 'confirmed', status: 'open' });
+    rows.set('unchanged', { id: 'unchanged', status: 'open' });
+    await api.setRequirementStatus({ p_requirement_id: 'confirmed', p_status: 'on_hold' });
+    assert.equal(rows.get('confirmed').status, 'on_hold');
+    await assert.rejects(
+      api.setRequirementStatus({ p_requirement_id: 'unchanged', p_status: 'closed' }),
+      /status change timed out/,
+    );
+    assert.equal(rows.get('unchanged').status, 'open');
   });
   await test("clearing profile type and disabling BGV removes badges on the first save", async () => {
     reset();

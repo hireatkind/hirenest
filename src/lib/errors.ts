@@ -24,6 +24,10 @@ export function mapSupabaseError(err: unknown): string {
     console.warn(`[HireNestOS DB Error Code]: ${code}`);
   }
 
+  if (code === '57014' || /timeout|timed out/i.test(msg)) {
+    return 'The request timed out. Please try again.';
+  }
+
   // Network connectivity errors (offline, DNS, blocked by ad-blocker or proxy)
   if (
     msg.toLowerCase().includes('failed to fetch') ||

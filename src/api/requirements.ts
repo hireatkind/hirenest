@@ -323,7 +323,7 @@ export async function publishAndShareRequirementWithAllVendors(params: {
  * Automatically publishes draft/pending requirements to 'open' and shares all open
  * requirements with approved vendor organizations in the workspace.
  */
-export async function syncAllOpenRequirementsWithVendors(): Promise<{
+export async function syncAllOpenRequirementsWithVendors({ recomputeExisting = true } = {}): Promise<{
   publishedCount: number;
   sharedRequirementCount: number;
 }> {
@@ -369,9 +369,9 @@ export async function syncAllOpenRequirementsWithVendors(): Promise<{
             sharedRequirementCount += 1;
           }
         }
-        await supabase
-          .rpc('recompute_matches', { p_requirement_id: req.id })
-          .then(() => undefined, () => undefined);
+        if (recomputeExisting && req.status === 'open') {
+          await supabase.rpc('recompute_matches', { p_requirement_id: req.id }).then(() => undefined, () => undefined);
+        }
       }
 
       updatedReqs.push({
@@ -407,7 +407,7 @@ export async function fetchRequirements(params: {
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
 
   await hydrateDeletedRequirementsFromBackend();
-  const capabilities = await fetchCurrentVendorCapabilities(params.forVendor);
+  const capabilities = params.forVendor === false ? null : await fetchCurrentVendorCapabilities(params.forVendor);
 
   let query = queryRequirementsForScope(capabilities)
     .order('created_at', { ascending: false });
@@ -421,9 +421,7 @@ export async function fetchRequirements(params: {
 
   let allRows: Requirement[] = [];
   try {
-    const { data, error } = await (params.forVendor
-      ? query.abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS))
-      : query);
+    const { data, error } = await query.abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS));
     if (error) throw error;
     allRows = (data || []) as Requirement[];
   } catch (err) {
@@ -1523,8 +1521,21 @@ export async function setRequirementStatus(params: {
   p_status: RequirementStatus;
   p_reason?: string;
 }): Promise<void> {
-  const { error } = await supabase.rpc('set_requirement_status', params);
-  if (error) throw error;
+  const signal = AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS);
+  const { error, status } = await supabase.rpc('set_requirement_status', params).abortSignal(signal);
+  if (!error) return;
+
+  const timedOut = signal.aborted || error.code === '57014' || status === 504 ||
+    /timed out|timeout/i.test(error.message);
+  if (!timedOut) throw error;
+
+  // A gateway timeout can happen after the status was committed. Read it back
+  // before reporting a failure or allowing the user to retry the write.
+  const { data: current } = await supabase.from('requirements').select('status')
+    .eq('id', params.p_requirement_id)
+    .abortSignal(AbortSignal.timeout(4_000)).maybeSingle();
+  if (current?.status === params.p_status) return;
+  throw new Error('The status change timed out. Please try again.');
 }
 
 export async function setRequirementPublic(params: {

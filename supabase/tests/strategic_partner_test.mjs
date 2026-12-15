@@ -229,6 +229,15 @@ await as(partner, async () => {
   await assert.rejects(switchTo('vendor_admin'), /not approved/);
 });
 await as(partnerVendorOnly, async () => assert.equal((await access()).active_role, null));
+await as(vendor, async () => {
+  await assert.rejects(q("select public.set_requirement_status($1,'on_hold')", [targetReq]), /FORBIDDEN/);
+});
+await as(admin, async () => {
+  await q("select public.set_requirement_status($1,'on_hold')", [targetReq]);
+  assert.equal((await q('select status from requirements where id=$1', [targetReq]))[0].status, 'on_hold');
+  await q("select public.set_requirement_status($1,'closed')", [targetReq]);
+  assert.equal((await q('select status from requirements where id=$1', [targetReq]))[0].status, 'closed');
+});
 console.log('PASS strategic partner publication, tenant isolation, cross-org submission, role switching and revocation');
 } finally {
   await db.close();

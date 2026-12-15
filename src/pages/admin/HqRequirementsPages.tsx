@@ -10,7 +10,7 @@ import {
   hasBgvRequired,
   type RequirementCategoryFilterValue,
 } from '../../components/domain/RequirementRibbon';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { differenceInDays, parseISO } from 'date-fns';
@@ -142,7 +142,9 @@ export const HqRequirementsListPage: React.FC = () => {
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [sheetSyncResult, setSheetSyncResult] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkStatus, setBulkStatus] = useState<RequirementStatus | null>(null);
+  const bulkLoading = bulkStatus !== null;
+  const bulkInProgress = useRef(false);
 
   const handleSheetSync = async () => {
     setSyncingSheet(true);
@@ -174,31 +176,41 @@ export const HqRequirementsListPage: React.FC = () => {
   };
 
   const handleBulkStatus = async (newStatus: RequirementStatus) => {
-    if (selectedIds.size === 0) return;
-    setBulkLoading(true);
-    let successCount = 0;
-    let failCount = 0;
-    for (const id of selectedIds) {
-      try {
-        if ((newStatus === 'closed' || newStatus === 'filled') && profile?.role !== 'admin' &&
-            allRequirements.some((r) => r.id === id && r.employment_type === 'full_time')) {
-          failCount++;
-          continue;
-        }
-        await setRequirementStatus({ p_requirement_id: id, p_status: newStatus });
-        successCount++;
-      } catch {
-        failCount++;
+    if (!selectedIds.size || bulkInProgress.current) return;
+    bulkInProgress.current = true;
+    setBulkStatus(newStatus);
+    const ids = [...selectedIds];
+    const confirmed = new Set<string>();
+    const errors: unknown[] = [];
+    try {
+      for (let start = 0; start < ids.length; start += 3) {
+        const chunk = ids.slice(start, start + 3);
+        const results = await Promise.allSettled(chunk.map((id) =>
+          setRequirementStatus({ p_requirement_id: id, p_status: newStatus })
+        ));
+        results.forEach((result, index) => {
+          if (result.status === 'fulfilled') confirmed.add(chunk[index]);
+          else errors.push(result.reason);
+        });
       }
+      setSelectedIds((current) => new Set([...current].filter(id => !confirmed.has(id))));
+      if (confirmed.size) {
+        queryClient.setQueriesData<{ data: Requirement[]; count: number }>({ queryKey: ['requirements'] }, (cached) =>
+          cached && { ...cached, data: cached.data.map(row => confirmed.has(row.id) ? { ...row, status: newStatus } : row) }
+        );
+      }
+      toast({
+        title: errors.length ? 'Some status changes could not be confirmed' : 'Requirement statuses updated',
+        description: errors.length
+          ? `${confirmed.size} updated, ${errors.length} still selected. ${mapSupabaseError(errors[0])}`
+          : `${confirmed.size} set to ${newStatus.replace(/_/g, ' ')}.`,
+        tone: errors.length ? 'error' : 'success',
+      });
+    } finally {
+      bulkInProgress.current = false;
+      setBulkStatus(null);
+      invalidateAllRequirementQueries();
     }
-    toast({
-      title: `Bulk status update`,
-      description: `${successCount} updated to ${newStatus.replace(/_/g, ' ')}${failCount ? `, ${failCount} failed` : ''}`,
-      tone: failCount ? 'error' : 'success',
-    });
-    setSelectedIds(new Set());
-    setBulkLoading(false);
-    queryClient.invalidateQueries({ queryKey: ['requirements'] });
   };
 
   // Soft-Delete Confirmation Dialog state
@@ -223,6 +235,7 @@ export const HqRequirementsListPage: React.FC = () => {
       fetchRequirements({
         page,
         pageSize: 500,
+        forVendor: false,
         status,
         clientOrgId: clientOrgId || undefined,
         isPublic:
@@ -234,6 +247,7 @@ export const HqRequirementsListPage: React.FC = () => {
         mappingFilter,
         search,
       }),
+    retry: false,
   });
 
   const { data: clientsData } = useQuery({
@@ -259,6 +273,9 @@ export const HqRequirementsListPage: React.FC = () => {
     queryClient.invalidateQueries({ queryKey: ['vendor_requirements'] });
     queryClient.invalidateQueries({ queryKey: ['vendor_shares'] });
     queryClient.invalidateQueries({ queryKey: ['public_requirements'] });
+    queryClient.invalidateQueries({ queryKey: ['public_jobs_list'] });
+    queryClient.invalidateQueries({ queryKey: ['public_job'] });
+    queryClient.invalidateQueries({ queryKey: ['requirement_detail'] });
   };
 
   const handleSyncWithVendors = async () => {
@@ -641,19 +658,19 @@ export const HqRequirementsListPage: React.FC = () => {
       </div>
 
       {selectedIds.size > 0 && (
-        <div className="flex items-center gap-3 px-4 py-2 mb-3 rounded-lg border border-[var(--brand)] bg-[var(--bg-subtle)]">
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2 mb-3 rounded-lg border border-[var(--brand)] bg-[var(--bg-subtle)]">
           <span className="text-[13px] font-medium text-[var(--text-primary)]">
             {selectedIds.size} selected
           </span>
-          <Button size="sm" variant="outline" disabled={bulkLoading} onClick={() => handleBulkStatus('open')}>
+          <Button size="sm" variant="outline" disabled={bulkLoading} loading={bulkStatus === 'open'} onClick={() => handleBulkStatus('open')}>
             Set Open
           </Button>
-          <Button size="sm" variant="outline" disabled={bulkLoading} onClick={() => handleBulkStatus('on_hold')}>
+          <Button size="sm" variant="outline" disabled={bulkLoading} loading={bulkStatus === 'on_hold'} onClick={() => handleBulkStatus('on_hold')}>
             Set On Hold
           </Button>
           <Button size="sm" variant="outline" disabled={bulkLoading ||
             (profile?.role !== 'admin' && allRequirements.some((r) => selectedIds.has(r.id) && r.employment_type === 'full_time'))}
-            onClick={() => handleBulkStatus('closed')}>
+            loading={bulkStatus === 'closed'} onClick={() => handleBulkStatus('closed')}>
             Set Closed
           </Button>
           <Button size="sm" variant="ghost" disabled={bulkLoading} onClick={() => setSelectedIds(new Set())}>
@@ -662,9 +679,13 @@ export const HqRequirementsListPage: React.FC = () => {
         </div>
       )}
 
+      {data && error && (
+        <ErrorState message="Could not refresh the list. Showing the last loaded requirements." onRetry={() => refetch()} />
+      )}
+
       {isLoading ? (
         <TableSkeleton rows={6} cols={6} />
-      ) : error ? (
+      ) : error && !data ? (
         <ErrorState message={mapSupabaseError(error)} onRetry={() => refetch()} />
       ) : !allRequirements.length ? (
         <EmptyState

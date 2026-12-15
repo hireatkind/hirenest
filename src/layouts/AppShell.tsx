@@ -204,7 +204,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     let cancelled = false;
     const runSync = async () => {
       if (isHq) {
-        await syncAllOpenRequirementsWithVendors();
+        await syncAllOpenRequirementsWithVendors({ recomputeExisting: false });
       } else if (isClient) {
         await fetchRequirements({ page: 1, pageSize: 100 });
       }
