@@ -1380,7 +1380,18 @@ export const AdminOrganizationsPage: React.FC = () => {
                     onClick={() => navigate(`/admin/organizations/${org.id}`)}
                     className="cursor-pointer"
                   >
-                    <td className="font-medium">{org.name}</td>
+                    <td>
+                      <div className="font-medium">{org.name}</div>
+                      {org.type !== 'internal' && (
+                        <Link
+                          to={`/admin/organizations/${org.id}`}
+                          onClick={(event) => event.stopPropagation()}
+                          className="mt-1 inline-block text-xs text-[var(--accent)] underline"
+                        >
+                          Two-Way Strategic Partner
+                        </Link>
+                      )}
+                    </td>
                     <td>
                       <Badge
                         tone={
@@ -1576,6 +1587,15 @@ export const AdminOrganizationsPage: React.FC = () => {
         title={editingOrg ? 'Edit organization' : 'New organization'}
         maxWidth="max-w-[640px]"
       >
+        {editingOrg && editingOrg.type !== 'internal' && (
+          <Link
+            to={`/admin/organizations/${editingOrg.id}`}
+            onClick={() => setModalOpen(false)}
+            className="mb-4 inline-block text-sm text-[var(--accent)] underline"
+          >
+            Open Two-Way Strategic Partner settings
+          </Link>
+        )}
         <form onSubmit={handleSave} className="space-y-4">
           <Input
             label="Organization name"
