@@ -3,6 +3,7 @@ import { budgetGstSuffix } from './src/lib/format';
 import { suggestJobSkillsOffline } from './src/lib/jobSkillSuggestions';
 import { runTrialNotificationJob } from './trialNotifications';
 import express from 'express';
+import { filterDealRooms, getDealRoomScope } from './dealRoomAccess';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -6201,24 +6202,15 @@ Return JSON array of objects with fields: targetSkill, question.`;
     const auth = await authenticateStaffingCaller(req, { strict: true });
     if (!auth.ok) { res.status(auth.status).json({ error: auth.message }); return; }
 
-    const allRooms = await dealRoomDb.listRooms();
-    const isHq = auth.role === 'admin' || auth.role === 'recruiter';
-    const isClient = auth.role === 'client_manager' || auth.role === 'client_member';
-    const isVendor = auth.role === 'vendor_admin' || auth.role === 'vendor_recruiter';
-
-    const filtered = allRooms.filter((r) => {
-      if (isHq) return true;
-      if (isClient && r.clientOrgId === auth.orgId) return true;
-      if (isVendor && r.vendorOrgId === auth.orgId) return true;
-      return false;
+    const scope = await getDealRoomScope(req, auth, getSupabaseAdmin);
+    if (!scope) { res.status(403).json({ error: 'Access denied' }); return; }
+    const rooms = await filterDealRooms(await dealRoomDb.listRooms(), scope, getSupabaseAdmin);
+    const masked = rooms.map((room) => {
+      if (scope.kind === 'client') return { ...room, vendorOrgName: null, vendorOrgId: '' };
+      if (scope.kind === 'vendor') return { ...room, clientOrgName: 'Client Organization', clientOrgId: '' };
+      return room;
     });
-
-    const masked = filtered.map((r) => {
-      if (isHq) return r;
-      if (isClient) return { ...r, vendorOrgName: null, vendorOrgId: '' };
-      if (isVendor) return { ...r, clientOrgName: 'Client Organization', clientOrgId: '' };
-      return r;
-    });
+    res.set('Cache-Control', 'private, no-store');
 
     res.json({ ok: true, rooms: masked });
   });
@@ -6232,19 +6224,15 @@ Return JSON array of objects with fields: targetSkill, question.`;
     const room = await dealRoomDb.getRoom(roomId);
     if (!room) { res.status(404).json({ error: 'Deal Room not found' }); return; }
 
-    const isHq = auth.role === 'admin' || auth.role === 'recruiter';
-    const isClient = auth.role === 'client_manager' || auth.role === 'client_member';
-    const isVendor = auth.role === 'vendor_admin' || auth.role === 'vendor_recruiter';
-
-    if (!isHq) {
-      if (isClient && room.clientOrgId !== auth.orgId) { res.status(403).json({ error: 'Access denied' }); return; }
-      if (isVendor && room.vendorOrgId !== auth.orgId) { res.status(403).json({ error: 'Access denied' }); return; }
-      if (!isClient && !isVendor) { res.status(403).json({ error: 'Access denied' }); return; }
+    const scope = await getDealRoomScope(req, auth, getSupabaseAdmin);
+    if (!scope || !(await filterDealRooms([room], scope, getSupabaseAdmin)).length) {
+      res.status(403).json({ error: 'Access denied' }); return;
     }
-
+    const isHq = scope.kind === 'hq';
     let maskedRoom = room;
-    if (isClient) maskedRoom = { ...room, vendorOrgName: null, vendorOrgId: '' };
-    if (isVendor) maskedRoom = { ...room, clientOrgName: 'Client Organization', clientOrgId: '' };
+    if (scope.kind === 'client') maskedRoom = { ...room, vendorOrgName: null, vendorOrgId: '' };
+    if (scope.kind === 'vendor') maskedRoom = { ...room, clientOrgName: 'Client Organization', clientOrgId: '' };
+    res.set('Cache-Control', 'private, no-store');
 
     const messages = await dealRoomDb.getMessages(roomId);
     const participants = await dealRoomDb.getParticipants(roomId);
@@ -6273,6 +6261,10 @@ Return JSON array of objects with fields: targetSkill, question.`;
   app.post('/api/deal-rooms/create', async (req, res) => {
     const auth = await authenticateStaffingCaller(req, { strict: true });
     if (!auth.ok) { res.status(auth.status).json({ error: auth.message }); return; }
+
+    if (auth.role !== 'admin' && auth.role !== 'recruiter') {
+      res.status(403).json({ error: 'Only HireNest staff can open a Deal Room' }); return;
+    }
 
     const { submissionId, reason } = req.body || {};
     if (!submissionId) { res.status(400).json({ error: 'submissionId is required' }); return; }
@@ -6418,14 +6410,16 @@ Return JSON array of objects with fields: targetSkill, question.`;
     const roomId = req.params.roomId;
     const room = await dealRoomDb.getRoom(roomId);
     if (!room) { res.status(404).json({ error: 'Deal Room not found' }); return; }
-    if (room.status === 'closed') { res.status(400).json({ error: 'Deal Room is closed' }); return; }
 
-    const isHq = auth.role === 'admin' || auth.role === 'recruiter';
-    const isClient = auth.role === 'client_manager' || auth.role === 'client_member';
-    const isVendor = auth.role === 'vendor_admin' || auth.role === 'vendor_recruiter';
-    if (!isHq && !(isClient && room.clientOrgId === auth.orgId) && !(isVendor && room.vendorOrgId === auth.orgId)) {
+    const scope = await getDealRoomScope(req, auth, getSupabaseAdmin);
+    if (!scope || !(await filterDealRooms([room], scope, getSupabaseAdmin)).length) {
       res.status(403).json({ error: 'Access denied' }); return;
     }
+    if (room.status === 'closed') { res.status(400).json({ error: 'Deal Room is closed' }); return; }
+
+    const isHq = scope.kind === 'hq';
+    const isClient = scope.kind === 'client';
+    const isVendor = scope.kind === 'vendor';
 
     const { content, attachmentUrl, attachmentName } = req.body || {};
     if (!content || typeof content !== 'string' || !content.trim()) {
@@ -6504,7 +6498,12 @@ Return JSON array of objects with fields: targetSkill, question.`;
     const room = await dealRoomDb.getRoom(roomId);
     if (!room) { res.status(404).json({ error: 'Deal Room not found' }); return; }
 
-    const isHq = auth.role === 'admin' || auth.role === 'recruiter';
+    const scope = await getDealRoomScope(req, auth, getSupabaseAdmin);
+    if (!scope || !(await filterDealRooms([room], scope, getSupabaseAdmin)).length) {
+      res.status(403).json({ error: 'Access denied' }); return;
+    }
+
+    const isHq = scope.kind === 'hq';
     const since = typeof req.query.since === 'string' ? req.query.since : '';
     const allMessages = await dealRoomDb.getMessages(roomId);
 
@@ -6513,6 +6512,7 @@ Return JSON array of objects with fields: targetSkill, question.`;
       filtered = filtered.filter((m) => String(m.createdAt) > since);
     }
 
+    res.set('Cache-Control', 'private, no-store');
     res.json({ ok: true, messages: filtered });
   });
 
@@ -6525,10 +6525,15 @@ Return JSON array of objects with fields: targetSkill, question.`;
     const room = await dealRoomDb.getRoom(roomId);
     if (!room) { res.status(404).json({ error: 'Deal Room not found' }); return; }
 
+    const scope = await getDealRoomScope(req, auth, getSupabaseAdmin);
+    if (!scope || !(await filterDealRooms([room], scope, getSupabaseAdmin)).length) {
+      res.status(403).json({ error: 'Access denied' }); return;
+    }
+
     const { contactType, reason } = req.body || {};
     if (!contactType || !reason) { res.status(400).json({ error: 'contactType and reason are required' }); return; }
 
-    const isHq = auth.role === 'admin' || auth.role === 'recruiter';
+    const isHq = scope.kind === 'hq';
     const isClient = auth.role === 'client_manager' || auth.role === 'client_member';
     const isVendor = auth.role === 'vendor_admin' || auth.role === 'vendor_recruiter';
     const participantType = isHq ? 'admin' : isClient ? 'client' : isVendor ? 'vendor' : 'admin';

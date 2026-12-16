@@ -23,22 +23,27 @@ export async function fetchInterviews(params: {
   submissionId?: string;
   status?: InterviewStatus | '';
   clientOrgId?: string | null;
+  vendorOrgId?: string | null;
 }): Promise<{ data: Interview[]; count: number }> {
   const page = params.page || 1;
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  if (params.clientOrgId === null) return { data: [], count: 0 };
+  if (params.clientOrgId === null || params.vendorOrgId === null) return { data: [], count: 0 };
   const fields = params.clientOrgId
     ? '*, submissions:submission_id!inner(id, shared_with_client_at, candidates:candidate_id(id, full_name, current_title, skills, total_experience_years), requirements:requirement_id!inner(id, title, description, skills, client_org_id, currency, vendor_visible_budget)), interview_feedback(*)'
-    : '*, submissions:submission_id(*, candidates:candidate_id(id, full_name, current_title, skills, total_experience_years), requirements:requirement_id(id, title, description, skills)), interview_feedback(*)';
+    : `*, submissions:submission_id${params.vendorOrgId ? '!inner' : ''}(*, candidates:candidate_id(id, full_name, current_title, skills, total_experience_years), requirements:requirement_id(id, title, description, skills)), interview_feedback(*)`;
   let query = supabase.from('interviews').select(fields, { count: 'exact' })
     .order('scheduled_at', { ascending: false }).range(from, to);
 
   if (params.clientOrgId) {
     query = query.eq('submissions.requirements.client_org_id', params.clientOrgId)
       .not('submissions.shared_with_client_at', 'is', null);
+  }
+  if (params.vendorOrgId) {
+    query = query.eq('submissions.vendor_org_id', params.vendorOrgId)
+      .eq('interview_feedback.visible_to_vendor', true);
   }
   if (params.submissionId) query = query.eq('submission_id', params.submissionId);
   if (params.status) query = query.eq('status', params.status);

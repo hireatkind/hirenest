@@ -80,16 +80,20 @@ import {
 // ---------------------------------------------------------------------------
 
 export const DealRoomsListPage: React.FC = () => {
-  const { profile } = useAuth();
+  const { profile, isImpersonating } = useAuth();
+  const previewOrgId = isImpersonating ? profile?.org_id ?? undefined : undefined;
   const toast = useToastHelper();
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
 
   const { data: rooms, isLoading, error, refetch } = useQuery({
-    queryKey: ['deal-rooms'],
-    queryFn: fetchDealRooms,
+    queryKey: ['deal-rooms', profile?.id, profile?.role, profile?.org_id, previewOrgId],
+    queryFn: () => fetchDealRooms(previewOrgId),
+    enabled: Boolean(profile),
   });
 
   const isHq = profile?.role === 'admin' || profile?.role === 'recruiter';
+
+  useEffect(() => setSelectedRoomId(null), [profile?.org_id, previewOrgId]);
 
   if (selectedRoomId) {
     return (
@@ -209,14 +213,16 @@ const DealRoomDetailView: React.FC<{
   roomId: string;
   onBack: () => void;
 }> = ({ roomId, onBack }) => {
-  const { profile } = useAuth();
+  const { profile, isImpersonating } = useAuth();
+  const previewOrgId = isImpersonating ? profile?.org_id ?? undefined : undefined;
   const toast = useToastHelper();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('conversation');
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['deal-room', roomId],
-    queryFn: () => fetchDealRoom(roomId),
+    queryKey: ['deal-room', roomId, profile?.id, profile?.role, profile?.org_id, previewOrgId],
+    queryFn: () => fetchDealRoom(roomId, previewOrgId),
+    enabled: Boolean(profile),
   });
 
   const isHq = profile?.role === 'admin' || profile?.role === 'recruiter';
@@ -226,8 +232,10 @@ const DealRoomDetailView: React.FC<{
     const t = [
       { id: 'conversation', label: 'Conversation', count: data?.messages?.length },
       { id: 'participants', label: 'Participants', count: data?.participants?.length },
-      { id: 'contact-requests', label: 'Contact Requests', count: data?.contactRequests?.length },
     ];
+    if (!isImpersonating) {
+      t.push({ id: 'contact-requests', label: 'Contact Requests', count: data?.contactRequests?.length });
+    }
     if (isHq) {
       t.push({ id: 'audit', label: 'Activity Log', count: data?.auditEvents?.length });
     }
@@ -235,7 +243,7 @@ const DealRoomDetailView: React.FC<{
       t.push({ id: 'admin', label: 'Admin Controls', count: undefined });
     }
     return t;
-  }, [data, isHq, isAdmin]);
+  }, [data, isHq, isAdmin, isImpersonating]);
 
   if (isLoading) return <TableSkeleton rows={6} cols={4} />;
   if (error || !data) {
@@ -303,7 +311,7 @@ const DealRoomDetailView: React.FC<{
           onRefresh={refetch}
         />
       )}
-      {activeTab === 'contact-requests' && (
+      {activeTab === 'contact-requests' && !isImpersonating && (
         <ContactRequestsTab
           roomId={roomId}
           contactRequests={contactRequests}
@@ -337,7 +345,8 @@ const ConversationTab: React.FC<{
   participants: DealRoomParticipant[];
   onRefresh: () => void;
 }> = ({ roomId, room, messages, participants, onRefresh }) => {
-  const { profile } = useAuth();
+  const { profile, isImpersonating } = useAuth();
+  const previewOrgId = isImpersonating ? profile?.org_id ?? undefined : undefined;
   const toast = useToastHelper();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -363,7 +372,7 @@ const ConversationTab: React.FC<{
     if (room.status === 'closed') return;
 
     return startVisiblePolling(document, 5000, async (signal) => {
-      const newMsgs = await pollMessages(roomId, latestTsRef.current, signal);
+      const newMsgs = await pollMessages(roomId, latestTsRef.current, signal, previewOrgId);
       if (signal.aborted || newMsgs.length === 0) return;
       const maxTs = newMsgs[newMsgs.length - 1].createdAt;
       if (maxTs > latestTsRef.current) latestTsRef.current = maxTs;
@@ -372,10 +381,10 @@ const ConversationTab: React.FC<{
         return [...prev, ...newMsgs.filter((m) => !ids.has(m.id))];
       });
     });
-  }, [roomId, room.status]);
+  }, [roomId, room.status, previewOrgId]);
 
   const handleSend = async () => {
-    if (!draft.trim() || sending) return;
+    if (isImpersonating || !draft.trim() || sending) return;
     setSending(true);
     try {
       const msg = await sendMessage(roomId, draft.trim());
@@ -465,7 +474,7 @@ const ConversationTab: React.FC<{
       </Card>
 
       {/* Message input */}
-      {!isClosed && (
+      {!isClosed && !isImpersonating && (
         <div className="flex gap-2">
           <div className="flex-1 relative">
             <input

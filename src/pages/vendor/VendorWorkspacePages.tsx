@@ -197,7 +197,7 @@ export const VendorDashboardPage: React.FC = () => {
 
   const { data: interviewsData } = useQuery({
     queryKey: ['vendor_interviews_dash', profile?.org_id],
-    queryFn: () => fetchInterviews({ status: 'scheduled', page: 1 }),
+    queryFn: () => fetchInterviews({ status: 'scheduled', page: 1, vendorOrgId: profile?.org_id ?? null }),
   });
 
   const { data: perf } = useQuery({
@@ -3935,6 +3935,7 @@ export const VendorInterviewsPage: React.FC = () => {
     queryFn: () =>
       fetchInterviews({
         status: (statusFilter as 'scheduled' | 'completed' | 'cancelled' | 'no_show') || undefined,
+        vendorOrgId: profile?.org_id ?? null,
         page,
       }),
     enabled: Boolean(profile?.org_id),

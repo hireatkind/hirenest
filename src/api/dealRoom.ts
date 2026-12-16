@@ -10,6 +10,10 @@ import { supabase } from '../lib/supabase';
 
 const BASE = '/api/deal-rooms';
 
+function previewHeaders(orgId?: string): HeadersInit | undefined {
+  return orgId ? { 'X-HireNest-Preview-Org': orgId } : undefined;
+}
+
 async function apiFetch<T>(url: string, opts?: RequestInit): Promise<T> {
   const { data: sessionData } = await supabase.auth.getSession().catch(() => ({
     data: { session: null },
@@ -34,19 +38,19 @@ async function apiFetch<T>(url: string, opts?: RequestInit): Promise<T> {
 // Rooms
 // ---------------------------------------------------------------------------
 
-export async function fetchDealRooms(): Promise<DealRoom[]> {
-  const data = await apiFetch<{ ok: boolean; rooms: DealRoom[] }>(BASE);
+export async function fetchDealRooms(previewOrgId?: string): Promise<DealRoom[]> {
+  const data = await apiFetch<{ ok: boolean; rooms: DealRoom[] }>(BASE, { headers: previewHeaders(previewOrgId) });
   return data.rooms;
 }
 
-export async function fetchDealRoom(roomId: string): Promise<{
+export async function fetchDealRoom(roomId: string, previewOrgId?: string): Promise<{
   room: DealRoom;
   participants: DealRoomParticipant[];
   messages: DealRoomMessage[];
   contactRequests: ContactDetailRequest[];
   auditEvents: DealRoomAuditEvent[];
 }> {
-  return apiFetch(`${BASE}/${roomId}`);
+  return apiFetch(`${BASE}/${roomId}`, { headers: previewHeaders(previewOrgId) });
 }
 
 export async function createDealRoom(input: {
@@ -157,11 +161,12 @@ export async function removeParticipant(
 export async function pollMessages(
   roomId: string,
   sinceTimestamp: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  previewOrgId?: string,
 ): Promise<DealRoomMessage[]> {
   const data = await apiFetch<{ ok: boolean; messages: DealRoomMessage[] }>(
     `${BASE}/${roomId}/messages?since=${encodeURIComponent(sinceTimestamp)}`,
-    { signal }
+    { signal, headers: previewHeaders(previewOrgId) },
   );
   return data.messages;
 }
