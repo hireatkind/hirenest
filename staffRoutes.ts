@@ -1,5 +1,5 @@
 import type express from 'express';
-import { sendInviteEmailViaResend } from './emailService';
+import { sendInviteEmailViaResend, sendPasswordRecoveryEmail } from './emailService';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   DEFAULT_TEMPLATES,
@@ -127,7 +127,7 @@ export function registerStaffRoutes(app: express.Express, deps: Deps): void {
     req: express.Request,
     res: express.Response,
     need?: { module: PermissionModule; action: PermissionAction }
-  ): Promise<{ admin: SupabaseClient; caller: StaffCaller } | null> {
+  ): Promise<{ admin: SupabaseClient; caller: StaffCaller; profileRole: string } | null> {
     const auth = await deps.authenticate(req, { strict: true });
     if (!auth.ok) {
       res.status(auth.status).json({ error: auth.message });
@@ -153,7 +153,7 @@ export function registerStaffRoutes(app: express.Express, deps: Deps): void {
       res.status(403).json({ error: `Missing permission: ${need.module}.${need.action}` });
       return null;
     }
-    return { admin, caller };
+    return { admin, caller, profileRole: auth.role };
   }
 
   // ---- My Access (every internal employee; read-only) ----
@@ -556,6 +556,76 @@ export function registerStaffRoutes(app: express.Express, deps: Deps): void {
     });
     res.json({ ok: true });
   }
+  app.post('/api/admin/users/:id/password-reset', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const ctx = await guard(req, res, { module: 'user_management', action: 'edit' });
+    if (!ctx) return;
+    const { admin, caller, profileRole } = ctx;
+    if (profileRole !== 'admin' || caller.access.permissions.user_management?.scope !== 'platform') {
+      res.status(403).json({ error: 'HQ admin access is required.' });
+      return;
+    }
+
+    const targetUserId = req.params.id;
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(targetUserId)) {
+      res.status(400).json({ error: 'Select a valid user account.' });
+      return;
+    }
+
+    try {
+      const [profile, account, recentRequests] = await Promise.all([
+        admin.from('profiles').select('status,role,email').eq('id', targetUserId).maybeSingle(),
+        admin.auth.admin.getUserById(targetUserId),
+        admin.from('access_audit_log').select('id').eq('target_user_id', targetUserId)
+          .eq('action', 'password_recovery_requested')
+          .gte('created_at', new Date(Date.now() - 60_000).toISOString()).limit(1),
+      ]);
+      if (profile.error || recentRequests.error) throw new Error('Recovery checks failed.');
+      const user = account.data?.user;
+      if (account.error && account.error.status !== 404) throw new Error('Account lookup failed.');
+      const email = user?.email;
+      if (!email || !user.email_confirmed_at || profile.data?.status !== 'active' ||
+          profile.data.role === 'pending' || profile.data.email?.toLowerCase() !== email.toLowerCase()) {
+        res.status(409).json({ error: 'An active account with a verified sign-in email is required.' });
+        return;
+      }
+      if (recentRequests.data?.length) {
+        res.status(429).json({ error: 'Wait one minute before sending another reset link.' });
+        return;
+      }
+
+      const entry = { actor_id: caller.userId, actor_role: caller.staffRole, target_user_id: targetUserId };
+      const attempt = await admin.from('access_audit_log').insert({ ...entry, action: 'password_recovery_requested' });
+      if (attempt.error) throw new Error('Recovery could not be audited.');
+
+      let sent = false;
+      try {
+        const url = new URL('/reset-password', process.env.APP_BASE_URL || 'https://os.hirenestworkforce.com');
+        const { data, error } = await admin.auth.admin.generateLink({ type: 'recovery', email });
+        const tokenHash = data?.properties?.hashed_token;
+        if (!error && data?.user?.id === targetUserId && tokenHash) {
+          url.hash = new URLSearchParams({ recovery_token: tokenHash }).toString();
+          sent = await sendPasswordRecoveryEmail(email, url);
+        }
+      } catch {
+        // Report delivery status without including provider details or credentials.
+      }
+      await audit(admin, {
+        actorId: caller.userId,
+        actorRole: caller.staffRole,
+        targetUserId,
+        action: sent ? 'password_recovery_sent' : 'password_recovery_send_failed',
+      });
+      if (!sent) {
+        res.status(503).json({ error: 'The reset email could not be sent. Check the HireNest mail service and try again.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(503).json({ error: 'Password recovery is temporarily unavailable. Try again shortly.' });
+    }
+  });
+
   // Re-send an activation link (fixes invites that were sent while Supabase pointed at localhost).
   app.post('/api/staff/users/:id/resend-invite', async (req, res) => {
     const ctx = await guard(req, res, { module: 'user_management', action: 'edit' });

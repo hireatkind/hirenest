@@ -46,6 +46,7 @@ import {
 } from '../../api/onboarding';
 import {
   reviewRegistration,
+  sendAdminPasswordReset,
   fetchAdminDashboardSummary,
   fetchProfiles,
   adminAssignUser,
@@ -478,10 +479,12 @@ export const HqDashboardPage: React.FC = () => {
 // 2. Admin Approvals Page (User Signups + Compliance & NDA Reviews)
 export const AdminApprovalsPage: React.FC = () => {
   const { toast } = useToast();
+  const { profile, isImpersonating } = useAuth();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'compliance' | 'users'>('compliance');
   const [page, setPage] = useState(1);
   const [selectedUser, setSelectedUser] = useState<Profile | null>(null);
+  const [sendingPasswordReset, setSendingPasswordReset] = useState(false);
   const [registrationReason, setRegistrationReason] = useState('');
   const [assignRole, setAssignRole] = useState<AppRole>('vendor_admin');
   const [orgMode, setOrgMode] = useState<'existing' | 'new'>('existing');
@@ -543,6 +546,19 @@ export const AdminApprovalsPage: React.FC = () => {
     setNewOrgType(u.requested_role === 'client' ? 'client' : 'vendor');
     setOrgMode(u.requested_company ? 'new' : 'existing');
     setSelectedOrgId('');
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!selectedUser || sendingPasswordReset) return;
+    setSendingPasswordReset(true);
+    try {
+      await sendAdminPasswordReset(selectedUser.id);
+      toast({ title: 'Password reset email sent', tone: 'success' });
+    } catch (error) {
+      toast({ title: 'Could not send password reset email', description: mapSupabaseError(error), tone: 'error' });
+    } finally {
+      setSendingPasswordReset(false);
+    }
   };
 
   const handleApproveConfirm = async () => {
@@ -1062,6 +1078,17 @@ export const AdminApprovalsPage: React.FC = () => {
       >
         <div className="space-y-4">
           {selectedUser && <RegistrationReviewDetails user={selectedUser} />}
+          {profile?.role === 'admin' && !isImpersonating &&
+            selectedUser?.status === 'active' && selectedUser.email && (
+              <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                <p className="text-[13px] text-[var(--text-secondary)]">
+                  Send a one-time link to the registered sign-in email so the user can set a new password.
+                </p>
+                <Button type="button" variant="outline" loading={sendingPasswordReset} onClick={handleSendPasswordReset}>
+                  Send password reset link
+                </Button>
+              </div>
+            )}
           {selectedUser?.registration_details?.verification_status === 'pending' && <>
           <Input label="Review reason (required for approval or rejection)" value={registrationReason} onChange={e=>setRegistrationReason(e.target.value)} />
           <Select

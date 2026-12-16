@@ -39,6 +39,19 @@ export async function adminLinkCandidateAccount(params: {
   if (error) throw error;
 }
 
+export async function sendAdminPasswordReset(userId: string): Promise<void> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session) throw new Error('Sign in as an HQ admin to send a reset link.');
+  const response = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/password-reset`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${data.session.access_token}` },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error || 'Could not send the reset link.');
+  }
+}
+
 export async function fetchProfiles(params: {
   page?: number;
   pageSize?: number;

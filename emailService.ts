@@ -281,3 +281,58 @@ async function sendNotificationEmailViaSmtpSingle(params: {
     return sendNotificationViaResend(params);
   }
 }
+
+// Password recovery email is addressed to the account holder only.
+export async function sendPasswordRecoveryEmail(email: string, recoveryUrl: URL): Promise<boolean> {
+  const subject = 'Reset your HireNestOS password';
+  const link = recoveryUrl.toString().replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+  const html = `<p>A password reset was requested for your HireNestOS account.</p>
+    <p><a href="${link}">Set a new password</a></p>
+    <p>If you did not expect this request, you can ignore this email.</p>`;
+  const smtp = getSmtpConfig();
+  if (smtp.configured) {
+    const transporter = nodemailer.createTransport({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth: { user: smtp.user, pass: smtp.pass },
+      requireTLS: !smtp.secure,
+      connectionTimeout: 5_000,
+      greetingTimeout: 5_000,
+      socketTimeout: 10_000,
+    });
+    try {
+      const info = await transporter.sendMail({
+        from: { name: 'HireNestOS', address: smtp.user },
+        to: email,
+        subject,
+        html,
+      });
+      if (info.accepted.length > 0) return true;
+    } catch {
+      // Try the transactional provider without logging the recovery link.
+    }
+  }
+
+  if (!process.env.RESEND_API_KEY) return false;
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: process.env.RESEND_INVITE_FROM || process.env.RESEND_FROM_EMAIL ||
+          'HireNest Admin <admin@hirenestworkforce.com>',
+        to: [email],
+        subject,
+        html,
+      }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}

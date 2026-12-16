@@ -644,21 +644,21 @@ export const ForgotPasswordPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [requested, setRequested] = useState(false);
-  const [requestError, setRequestError] = useState('');
+  const [requestError, setRequestError] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return;
     setLoading(true);
-    setRequestError('');
+    setRequestError(false);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
         redirectTo: `${window.location.origin}/reset-password`,
       });
       if (error) throw error;
       setRequested(true);
-    } catch (err) {
-      setRequestError(mapSupabaseError(err));
+    } catch {
+      setRequestError(true);
     } finally {
       setLoading(false);
     }
@@ -695,7 +695,7 @@ export const ForgotPasswordPage: React.FC = () => {
           />
           {requestError && (
             <p role="alert" className="text-[13px] text-[var(--status-danger)]">
-              Could not request a recovery link. {requestError}
+              A recovery email could not be sent. Try again shortly or contact HireNest support for help.
             </p>
           )}
           <Button type="submit" className="w-full" loading={loading}>
@@ -723,6 +723,8 @@ export const UpdatePasswordPage: React.FC = () => {
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [recoveryToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('recovery_token'));
+  const [verifiedUserId, setVerifiedUserId] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -735,8 +737,18 @@ export const UpdatePasswordPage: React.FC = () => {
     }
     setLoading(true);
     try {
+      if (recoveryToken && !verifiedUserId) {
+        const verification = await supabase.auth.verifyOtp({ token_hash: recoveryToken, type: 'recovery' });
+        if (verification.error || !verification.data.session) {
+          throw new Error('This recovery link is invalid or expired. Request a new link.');
+        }
+        setVerifiedUserId(verification.data.session.user.id);
+      } else if (verifiedUserId && session?.user.id !== verifiedUserId) {
+        throw new Error('Your recovery session has ended. Request a new link.');
+      }
       const { error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
+      await supabase.auth.signOut({ scope: 'global' });
       toast({
         title: 'Password updated',
         tone: 'success',
@@ -765,7 +777,7 @@ export const UpdatePasswordPage: React.FC = () => {
       </div>
       {loadingSession ? (
         <p role="status" className="text-[13px]">Checking your recovery link…</p>
-      ) : !session ? (
+      ) : !session && !recoveryToken ? (
         <p className="text-[13px]">
           Your recovery link is invalid or expired.{' '}
           <Link to="/forgot-password" className="text-[var(--accent)] underline">
