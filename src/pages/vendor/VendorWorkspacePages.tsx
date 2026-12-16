@@ -8,6 +8,7 @@ import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmplo
 import React, { useState, useMemo } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
 import { useRequirementSearch } from '../../lib/useRequirementSearch';
+import { VendorHiringPage } from './VendorHiringPage';
 import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
 import { displayClientName } from '../../lib/clientIdentity';
 import {
@@ -43,6 +44,7 @@ import {
 import {
   SourceBadge,
   StageBadge,
+  SubmissionDirectionBadge,
   SlaBadge,
   ScoreBar,
 } from '../../components/domain/DomainBadges';
@@ -639,7 +641,7 @@ export const VendorDashboardPage: React.FC = () => {
 
 // 2. Vendor Open Requirements Pipeline Page
 export const VendorRequirementsPage: React.FC = () => {
-  const { profile, isImpersonating } = useAuth();
+  const { profile, isImpersonating, vendorHiringRole } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
@@ -710,7 +712,13 @@ export const VendorRequirementsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {vendorHiringRole === 'client_manager' && (
+            <Button size="sm" onClick={() => navigate('/vendor/hiring?new=1')}>New requirement</Button>
+          )}
+          {vendorHiringRole && (
+            <Button size="sm" variant="outline" onClick={() => navigate('/vendor/hiring')}>My hiring</Button>
+          )}
           <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
             <button
               type="button"
@@ -2756,6 +2764,33 @@ export const VendorCandidateDetailPage: React.FC = () => {
 
 // 6. Vendor Submissions Page
 export const VendorSubmissionsPage: React.FC = () => {
+  const { vendorHiringRole } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = vendorHiringRole && searchParams.get('view') === 'received' ? 'received' : 'sent';
+
+  if (!vendorHiringRole) return <VendorOutgoingSubmissions />;
+
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Submissions" />
+      <Tabs
+        tabs={[{ id: 'sent', label: 'Sent to clients' }, { id: 'received', label: 'Received for your jobs' }]}
+        activeTab={view}
+        onChange={tab => setSearchParams(previous => {
+          const next = new URLSearchParams(previous);
+          next.delete('subId');
+          next.delete('submissionId');
+          if (tab === 'received') next.set('view', tab);
+          else next.delete('view');
+          return next;
+        })}
+      />
+      {view === 'received' ? <VendorHiringPage trackerOnly /> : <VendorOutgoingSubmissions hideHeading />}
+    </div>
+  );
+};
+
+function VendorOutgoingSubmissions({ hideHeading = false }: { hideHeading?: boolean }) {
   const { profile } = useAuth();
   const { id: urlSubId } = useParams<{ id?: string }>();
   const [searchParams] = useSearchParams();
@@ -2829,10 +2864,12 @@ export const VendorSubmissionsPage: React.FC = () => {
 
   return (
     <div>
-      <PageHeader
-        title="Submissions"
-        description="Track pipeline stages, recruiter validation status, skill-gap clarification requests, scheduled interviews, and withdraw submissions with a reason."
-      />
+      {!hideHeading && (
+        <PageHeader
+          title="Submissions"
+          description="Track the progress of candidates your agency submitted."
+        />
+      )}
 
       <div className="mb-4 max-w-xs">
         <Select
@@ -2872,7 +2909,7 @@ export const VendorSubmissionsPage: React.FC = () => {
                 <tr>
                   <th>Candidate</th>
                   <th>Employment / commercials</th>
-                  <th>Requirement</th>
+                  <th>Requirement and direction</th>
                   <th>Recruiter validation</th>
                   <th>
                     <AiScoreHeader />
@@ -2921,6 +2958,9 @@ export const VendorSubmissionsPage: React.FC = () => {
                         >
                           {sub.requirements?.title || sub.requirement_id}
                         </Link>
+                        <SubmissionDirectionBadge direction={sub.requirements?.client_org_id === profile?.org_id
+                          ? 'own_requirement' : 'external_requirement'} />
+                        {sub.requirements && <VendorCommercialSummary requirement={sub.requirements} compact />}
                       </td>
                       <td>
                         {(() => {
@@ -3021,7 +3061,7 @@ export const VendorSubmissionsPage: React.FC = () => {
       />
     </div>
   );
-};
+}
 
 // 7. Vendor Ratings & Performance Page
 export const VendorRatingsPage: React.FC = () => {

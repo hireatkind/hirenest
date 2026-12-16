@@ -35,10 +35,11 @@ export function StrategicPartnerSettings({ organization }: { organization: Organ
         : await supabase.rpc('admin_set_partner_member_role', { ...common, p_user_id: change.userId, p_role: change.role });
       if (error) throw new Error(error.message);
     },
-    onSuccess: async () => {
+    onSuccess: async (_, change) => {
       await Promise.all([
         cache.invalidateQueries({ queryKey: key }),
         cache.invalidateQueries({ queryKey: ['organization_detail', organization.id] }),
+        ...('enabled' in change ? [cache.invalidateQueries({ queryKey: ['organizations'] })] : []),
       ]);
       toast({ title: 'Strategic partner access updated', tone: 'success' });
     },
@@ -60,6 +61,10 @@ export function StrategicPartnerSettings({ organization }: { organization: Organ
       </Button>
     </div>
     {enabled && <>
+      <p className="text-sm text-[var(--text-secondary)]">
+        In the Vendor workspace, Vendor Admins can post requirements and Vendor Recruiters can view candidates shared for their jobs.
+        Use the role controls below to set individual access.
+      </p>
       <Link className="text-sm underline" to="/admin/vendor-capabilities">Configure sectors and engagement models</Link>
       {members.isError && <p role="alert">{members.error.message}</p>}
       {members.data?.length === 0 && <p className="text-sm">No active organisation members.</p>}
@@ -70,7 +75,7 @@ export function StrategicPartnerSettings({ organization }: { organization: Organ
             : [{ value: 'client_manager', label: 'Client manager' }, { value: 'client_member', label: 'Client member' }];
           return <Select key={member.id} label={`${member.name} · ${member.primaryRole.replace('_', ' ')}`}
             value={member.secondaryRole ?? ''} disabled={save.isPending}
-            options={[{ value: '', label: 'Primary workspace only' }, ...roles]}
+            options={[{ value: '', label: member.primaryRole.startsWith('vendor_') ? 'Use company default' : 'Primary workspace only' }, ...roles]}
             onChange={event => save.mutate({ userId: member.id, role: event.target.value || null })} />;
         })}
       </div>

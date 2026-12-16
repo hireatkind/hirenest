@@ -69,6 +69,12 @@ export const StageBadge: React.FC<{
   return <Badge tone={toneMap[stage] || 'neutral'}>{label}</Badge>;
 };
 
+export function SubmissionDirectionBadge({ direction }: { direction: 'own_requirement' | 'external_requirement' }) {
+  return direction === 'own_requirement'
+    ? <Badge tone="sky">For your requirement</Badge>
+    : <Badge tone="slate">For another client’s requirement</Badge>;
+}
+
 export const RequirementStatusBadge: React.FC<{
   status: RequirementStatus;
 }> = ({ status }) => {

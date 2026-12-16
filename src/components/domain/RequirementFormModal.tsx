@@ -25,6 +25,7 @@ import {
 import { AiSuggestionBanner, Phase2ComingSoonCard } from './DomainBadges';
 import {
   createRequirement,
+  type CreateRequirementInput,
   updateRequirement,
   upsertRequirementFinancials,
   upsertRequirementMargins,
@@ -82,6 +83,7 @@ export const RequirementFormModal: React.FC<{
   open: boolean;
   onClose: () => void;
   onSaved: (req: Requirement) => void;
+  createAndPublish?: (input: CreateRequirementInput) => Promise<Requirement & { wasDuplicatePrevented?: boolean }>;
   role: AppRole;
   userOrgId: string | null;
   clientOrgs?: Organization[];
@@ -96,6 +98,7 @@ export const RequirementFormModal: React.FC<{
   open,
   onClose,
   onSaved,
+  createAndPublish,
   role,
   userOrgId,
   clientOrgs = EMPTY_CLIENT_ORGS,
@@ -643,7 +646,7 @@ export const RequirementFormModal: React.FC<{
           vendor_charge_pct: commercial ? null : (values.employment_type === 'full_time' && vendorChargePct !== '' ? Number(vendorChargePct) : null),
         });
       } else {
-        savedReq = await createRequirement({
+        savedReq = await (createAndPublish ?? createRequirement)({
           client_org_id: dbClientOrgId,
           title: values.title,
           description: values.description,
@@ -661,7 +664,7 @@ export const RequirementFormModal: React.FC<{
         });
       }
       savedRequirementRef.current = savedReq;
-      if (!isHq && !initialRequirement) {
+      if (!isHq && !initialRequirement && !createAndPublish) {
         await publishClientRequirement(savedReq.id);
         savedReq = {...savedReq, status: 'open'};
       }

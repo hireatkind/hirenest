@@ -65,7 +65,7 @@ interface NavGroup {
 }
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { profile, organization, signOut, isImpersonating, stopImpersonating, partnerWorkspaceRoles, switchPartnerWorkspace } = useAuth();
+  const { profile, organization, signOut, isImpersonating, stopImpersonating, partnerWorkspaceRoles, vendorHiringRole, switchPartnerWorkspace } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -364,6 +364,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             { label: 'AI workforce', to: '/vendor/ai-workforce' },
             { label: 'My requirement preferences', to: '/vendor/vendor-capabilities' },
             { label: 'Open requirements', to: '/vendor/requirements', icon: Briefcase },
+            ...(vendorHiringRole
+              ? [{ label: 'My hiring', to: '/vendor/hiring', icon: Building2 }]
+              : []),
             { label: 'Candidates', to: '/vendor/candidates', icon: Users },
             { label: 'Match requirements', to: '/vendor/matches', icon: Sparkles },
             { label: 'Submissions', to: '/vendor/submissions', icon: GitPullRequest },

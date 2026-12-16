@@ -40,6 +40,7 @@ import { VendorReactivationFeedbackPage } from './pages/public/VendorReactivatio
 import { RecruiterHome } from './pages/admin/BdmDashboardPage';
 import { UserTeamManagementPage } from './pages/admin/UserTeamManagementPage';
 import { VendorTeamPage } from './pages/vendor/VendorTeamPage';
+import { VendorHiringPage } from './pages/vendor/VendorHiringPage';
 import { MyAccessPage } from './pages/shared/MyAccessPage';
 import { CeoDashboardPage, CfoDashboardPage } from './pages/admin/ExecutiveDashboards';
 
@@ -337,6 +338,7 @@ function AppRoutes() {
         <Route path="ai-workforce" element={<AiWorkforcePage />} />
         <Route path="vendor-capabilities" element={<VendorCapabilitiesPage />} />
         <Route path="requirements" element={<VendorRequirementsPage />} />
+        <Route path="hiring" element={<VendorHiringPage />} />
         <Route path="requirements/:id" element={<VendorRequirementDetailPage />} />
         <Route path="candidates" element={<VendorCandidatePoolPage />} />
         <Route path="candidates/:id" element={<VendorCandidateDetailPage />} />

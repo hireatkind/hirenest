@@ -230,7 +230,76 @@ await as(admin, async () => {
 });
 await assert.rejects(q(`insert into submissions(requirement_id,candidate_id,source,submitted_by,stage)
   values($1,$2,'internal',$3,'recruiter_review')`,[partnerReq,partnerCandidate,admin]), /own requirement/);
+const hiringActivity = async (previewOrg = null) => (await q(
+  'select public.get_vendor_workspace_hiring(p_preview_org_id => $1) as result', [previewOrg],
+))[0].result;
+const clientCommission = encodeURIComponent(JSON.stringify({
+  version: 1, mode: 'percentage', charge: '8.33', vendorPercent: '100', gstPercent: '18', tax: 'exclusive',
+}));
+const hiringFields = {
+  client_org_id: partnerOrg, title: 'Platform Engineer', description: 'Maintain the company platform and systems.',
+  skills: ['SQL'], min_experience: 2, max_experience: null, location: 'Pune', work_mode: 'hybrid',
+  employment_type: 'full_time', openings: 1, currency: `INR|map=1:${partnerOrg}|cat=it|commercial=${clientCommission}`, submission_sla_hours: 48,
+};
+const postInWorkspace = async (id, fields = hiringFields) =>
+  (await q('select public.post_vendor_workspace_requirement($1,$2) as result', [id, fields]))[0].result;
+
+await as(vendor, async () => {
+  await assert.rejects(hiringActivity(), /Client workspace access/);
+  await assert.rejects(hiringActivity(partnerOrg), /cannot be previewed/);
+  await assert.rejects(postInWorkspace(crypto.randomUUID()), /Client Manager access/);
+});
+await as(partnerVendorOnly, async () => {
+  assert.equal((await access()).secondary_role, null);
+  await assert.rejects(hiringActivity(otherClient), /cannot be previewed/);
+  assert.deepEqual((await hiringActivity()).candidates, []);
+  assert.ok((await hiringActivity()).requirements.some(req => req.id === partnerReq));
+  assert.ok(!(await hiringActivity()).requirements.some(req => req.id === targetReq));
+  await assert.rejects(postInWorkspace(crypto.randomUUID()), /Client Manager access/);
+});
+await q("update requirements set currency=currency||'|commercial='||$2 where id=$1", [partnerReq, clientCommission]);
 await q(`update submissions set shared_with_client_at=now(),stage='client_review' where id=$1`,[sourced.submission]);
+await as(partnerVendorOnly, async () => {
+  const visible = (await hiringActivity()).candidates;
+  assert.deepEqual(visible.map(candidate => candidate.id), [sourced.submission]);
+  assert.equal(visible[0].candidate_name, 'Vendor Candidate');
+  assert.equal(visible[0].direction, 'own_requirement');
+  assert.ok(visible[0].shared_with_client_at);
+  assert.ok(!('email' in visible[0]));
+  assert.ok(visible[0].requirement_commission.currency.includes(clientCommission));
+  assert.equal((await access()).active_role, 'vendor_recruiter');
+});
+await as(admin, async () => {
+  const preview = await hiringActivity(partnerOrg);
+  assert.deepEqual(preview.candidates.map(candidate => candidate.id), [sourced.submission]);
+  await assert.rejects(postInWorkspace(crypto.randomUUID()), /Client Manager access/);
+  await assert.rejects(hiringActivity(otherClient), /cannot be previewed/);
+});
+await as(admin, () => q("select public.admin_set_partner_member_role($1,$2,'client_manager')", [partnerOrg, partnerVendorOnly]));
+const postedInWorkspace = await as(partnerVendorOnly, async () => {
+  const id = crypto.randomUUID();
+  await assert.rejects(postInWorkspace(crypto.randomUUID(), { ...hiringFields, client_org_id: otherClient }), /your organisation/);
+  await assert.rejects(q('select public.publish_client_requirement($1)', [targetReq]), /access denied/);
+  const requirement = await postInWorkspace(id);
+  assert.equal(requirement.id, id);
+  assert.equal(requirement.client_org_id, partnerOrg);
+  assert.equal(requirement.status, 'open');
+  assert.equal((await postInWorkspace(id)).id, id);
+  assert.equal((await postInWorkspace(crypto.randomUUID())).id, id);
+  assert.equal((await access()).active_role, 'vendor_recruiter');
+  assert.ok(!(await q('select id from requirements where id=$1', [id])).length);
+  assert.equal((await hiringActivity()).requirements.find(req => req.id === id).currency, hiringFields.currency);
+  return id;
+});
+assert.deepEqual(await q('select vendor_org_id from requirement_vendor_shares where requirement_id=$1', [postedInWorkspace]),
+  [{ vendor_org_id: vendorOrg }]);
+await as(admin, () => q('select public.admin_set_partner_member_role($1,$2,null)', [partnerOrg, partnerVendorOnly]));
+await as(partnerVendorOnly, async () => {
+  assert.equal((await access()).secondary_role, null);
+  assert.deepEqual((await hiringActivity()).candidates.map(candidate => candidate.id), [sourced.submission]);
+  await assert.rejects(postInWorkspace(crypto.randomUUID()), /Client Manager access/);
+});
+
 await as(partner, async () => {
   assert.equal((await switchTo('client_manager')).active_role,'client_manager');
   assert.equal((await q('select id from submissions where id=$1',[sourced.submission])).length,1);
@@ -253,7 +322,22 @@ await as(partner, async () => {
   assert.equal((await access()).active_role,'client_manager');
   await assert.rejects(switchTo('vendor_admin'), /not approved/);
 });
-await as(partnerVendorOnly, async () => assert.equal((await access()).active_role, null));
+await as(partnerVendorOnly, async () => {
+  assert.equal((await access()).active_role, null);
+  await assert.rejects(hiringActivity(), /Client workspace access/);
+});
+await as(admin, () => q('select public.admin_set_strategic_partner($1,true)', [vendorOrg]));
+await as(vendor, async () => {
+  assert.equal((await access()).secondary_role, null);
+  const input = { ...hiringFields, title: 'Agency Staffing Lead', client_org_id: vendorOrg, currency: `INR|map=1:${vendorOrg}|cat=it` };
+  const posted = await postInWorkspace(crypto.randomUUID(), input);
+  assert.equal(posted.client_org_id, vendorOrg);
+  assert.equal(posted.status, 'open');
+  assert.equal((await access()).active_role, 'vendor_admin');
+  assert.deepEqual((await hiringActivity()).candidates, []);
+  await assert.rejects(submit(posted.id, sourced.candidate), /not shared|own requirement/);
+});
+await as(admin, () => q('select public.admin_set_strategic_partner($1,false)', [vendorOrg]));
 await as(vendor, async () => {
   await assert.rejects(q("select public.set_requirement_status($1,'on_hold')", [targetReq]), /FORBIDDEN/);
 });

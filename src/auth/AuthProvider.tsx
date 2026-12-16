@@ -14,6 +14,7 @@ interface PartnerWorkspaceAccess {
 
 interface AuthContextValue {
   partnerWorkspaceRoles: AppRole[];
+  vendorHiringRole: 'client_manager' | 'client_member' | null;
   switchPartnerWorkspace: (role: AppRole) => Promise<void>;
   session: Session | null;
   user: User | null;
@@ -247,6 +248,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ? impersonatedOrg
     : organization;
 
+  const explicitClientRole = [workspace?.primary_role, workspace?.secondary_role]
+    .find(role => role === 'client_manager' || role === 'client_member');
+  const vendorHiringRole = effectiveOrganization?.strategic_partner_enabled &&
+    effectiveOrganization.status === 'approved' && effectiveProfile?.status === 'active' &&
+    (effectiveProfile.role === 'vendor_admin' || effectiveProfile.role === 'vendor_recruiter')
+    ? (isImpersonating ? 'client_member' : explicitClientRole ??
+      (effectiveProfile.role === 'vendor_admin' ? 'client_manager' : 'client_member'))
+    : null;
+
   const homeRoute = getHomeRouteForRole(effectiveProfile?.role, effectiveProfile?.status);
 
   return (
@@ -254,6 +264,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         partnerWorkspaceRoles: !isImpersonating && workspace?.secondary_role
           ? [workspace.primary_role, workspace.secondary_role] : [],
+        vendorHiringRole,
         switchPartnerWorkspace,
         session,
         user: session?.user ?? null,

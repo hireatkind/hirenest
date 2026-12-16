@@ -38,3 +38,15 @@ test('client fixed fee shows the entered amount to vendors without applying an i
   const fee = renderToStaticMarkup(React.createElement(VendorCommercialSummary, { requirement: { currency } }));
   assert.match(fee, /INR 8,000 \+ GST \(18%\)/);
 });
+
+test('the hiring tracker shows the client-entered percentage and the legacy vendor fee', () => {
+  const commercial = JSON.stringify({ ...quote, vendorPercent: '100' });
+  const currency = encodeRequirementMetaToCurrency({ isClientMapped: true, commercial });
+  const fee = renderToStaticMarkup(React.createElement(VendorCommercialSummary, { requirement: { currency } }));
+  assert.match(fee, /8\.33%/);
+  assert.doesNotMatch(fee, /4\.165%|HireNest/);
+  const legacyFee = renderToStaticMarkup(React.createElement(VendorCommercialSummary, {
+    requirement: { currency: 'INR', vendor_charge_pct: 6, employment_type: 'full_time' },
+  }));
+  assert.match(legacyFee, /6% of CTC/);
+});

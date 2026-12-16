@@ -37,6 +37,7 @@ import {
 import {
   RequirementStatusBadge,
   StageBadge,
+  SubmissionDirectionBadge,
 } from '../../components/domain/DomainBadges';
 import { ClientResumeDownloadButton } from '../../components/domain/ClientResumeDownloadButton';
 import { FitmentScoreCard } from '../../components/domain/FitmentScoreCard';
@@ -1206,6 +1207,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
                         {sub.candidates?.full_name || 'Candidate'}
                       </button>
                       <StageBadge stage={sub.stage} />
+                      <SubmissionDirectionBadge direction="own_requirement" />
                       <Badge tone="neutral">HireNest</Badge>
                       <AiScoreCell
                         submissionId={sub.id}
@@ -1230,6 +1232,7 @@ export const ClientCandidatesReviewPage: React.FC = () => {
                         <span>{sub.requirements?.title || sub.requirement_id}</span>
                       </Link>
                     </p>
+                    {sub.requirements && <VendorCommercialSummary requirement={sub.requirements} compact />}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
