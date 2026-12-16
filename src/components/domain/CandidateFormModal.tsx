@@ -24,7 +24,7 @@ import {
 import { fetchOrganizations } from '../../api/admin';
 import { useQuery } from '@tanstack/react-query';
 import { computeFileSha256, validateResumeFile } from '../../lib/hash';
-import { parseResumeFile } from '../../lib/resumeParser';
+import { parseHintsFromFileName, parseResumeFile } from '../../lib/resumeParser';
 import { recordPrivacyAcknowledgementApi } from '../../lib/dpdpPrivacy';
 import { getContractContactPolicy } from '../../lib/offerOnboarding';
 import { mapSupabaseError } from '../../lib/errors';
@@ -65,6 +65,7 @@ interface BulkCandidateItem {
   summary: string;
   status: 'parsing' | 'ready' | 'creating' | 'created' | 'duplicate' | 'error';
   statusMessage?: string;
+  parseWarning?: string;
   existingCandidateId?: string | null;
   existingCandidateName?: string | null;
   fieldErrors?: Record<string, string>;
@@ -75,6 +76,7 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 function validateBulkItem(item: BulkCandidateItem): Record<string, string> {
   const errors: Record<string, string> = {};
   try { validateCandidateEmployment(item.employment); } catch (error) { errors.employment = error instanceof Error ? error.message : String(error); }
+  if (!item.resumeHash) errors.file = 'Could not read the file. Remove it and upload a fresh copy.';
   if (!item.full_name.trim()) errors.full_name = 'Name is required';
   if (item.email && !EMAIL_RE.test(item.email.trim()))
     errors.email = item.email.includes(' ')
@@ -270,8 +272,8 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
       file,
       resumeHash: '',
       employment: { ...emptyOnboarding, employment_type: engagementType === 'contract' ? 'C2C' : engagementType === 'contract_to_hire' ? 'C2H' : 'FTE' },
-      full_name: file.name.replace(/\.[a-zA-Z0-9]+$/, ''),
-      current_title: 'Parsing...',
+      full_name: parseHintsFromFileName(file.name).name,
+      current_title: '',
       email: '',
       phone: '',
       linkedin_url: '',
@@ -288,52 +290,33 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
     bulkParses.current.add(controller);
     await Promise.all(
       placeholders.map(async (item) => {
-        try {
-          const [hash, parsed] = await Promise.all([
-            computeFileSha256(item.file),
-            parseResumeFile(item.file, controller.signal),
-          ]);
-          if (controller.signal.aborted) return;
-          setBulkItems((prev) =>
-            prev.map((row) => {
-              if (row.id !== item.id) return row;
-              const updated = {
-                ...row,
-                resumeHash: hash,
-                full_name: parsed.full_name,
-                current_title: parsed.current_title,
-                email: parsed.email,
-                phone: parsed.phone,
-                linkedin_url: parsed.linkedin_url,
-                location: parsed.location,
-                total_experience_years: parsed.total_experience_years,
-                skills: parsed.skills,
-                summary: parsed.summary,
-                status: 'ready' as const,
-              };
-              const fieldErrors = validateBulkItem(updated);
-              return {
-                ...updated,
-                fieldErrors,
-                status: Object.keys(fieldErrors).length > 0 ? 'error' as const : 'ready' as const,
-                statusMessage: Object.keys(fieldErrors).length > 0 ? Object.values(fieldErrors).join('; ') : undefined,
-              };
-            })
-          );
-        } catch {
-          if (controller.signal.aborted) return;
-          setBulkItems((prev) =>
-            prev.map((row) =>
-              row.id === item.id
-                ? {
-                    ...row,
-                    status: 'error',
-                    statusMessage: 'Parse error',
-                  }
-                : row
-            )
-          );
-        }
+        const [hashResult, parseResult] = await Promise.allSettled([
+          computeFileSha256(item.file),
+          parseResumeFile(item.file, controller.signal),
+        ]);
+        if (controller.signal.aborted) return;
+        const parsed = parseResult.status === 'fulfilled' ? parseResult.value : null;
+        const parseWarning = !parsed || parsed.parseSource === 'filename_and_heuristics'
+          ? 'Could not read the resume text. Review the name and enter any missing details manually.'
+          : undefined;
+        setBulkItems((prev) => prev.map((row) => {
+          if (row.id !== item.id) return row;
+          const updated = {
+            ...row,
+            ...parsed,
+            full_name: parsed?.full_name || row.full_name,
+            resumeHash: hashResult.status === 'fulfilled' ? hashResult.value : '',
+            parseWarning: hashResult.status === 'fulfilled' ? parseWarning : undefined,
+          };
+          const fieldErrors = validateBulkItem(updated);
+          const messages = Object.values(fieldErrors);
+          return {
+            ...updated,
+            fieldErrors,
+            status: messages.length ? 'error' : 'ready',
+            statusMessage: messages.length ? messages.join('; ') : undefined,
+          };
+        }));
       })
     );
 
@@ -349,7 +332,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
       prev.map((item) => {
         if (item.id !== id) return item;
         const updated = { ...item, [field]: value };
-        if (updated.status === 'created' || updated.status === 'duplicate' || updated.status === 'creating') return updated;
+        if (updated.status === 'created' || updated.status === 'duplicate' || updated.status === 'creating' || updated.status === 'parsing') return updated;
         const fieldErrors = validateBulkItem(updated);
         const hasErrors = Object.keys(fieldErrors).length > 0;
         return {
@@ -393,10 +376,10 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
           p_email: omitContact ? null : item.email.trim() || null,
           p_phone: omitContact ? null : item.phone.trim() || null,
           p_linkedin_url: item.linkedin_url.trim() || null,
-          p_current_title: item.current_title.trim() || 'Software Engineer',
-          p_location: item.location.trim() || 'Hyderabad, India',
+          p_current_title: item.current_title.trim() || null,
+          p_location: item.location.trim() || null,
           p_total_experience_years: item.total_experience_years,
-          p_skills: item.skills.length > 0 ? item.skills : ['SQL', 'System Design'],
+          p_skills: item.skills,
           p_summary: item.summary.trim() || null,
           p_resume_hash: item.resumeHash || null,
         };
@@ -1050,6 +1033,9 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
                                 </a>
                               )}
                             </div>
+                          )}
+                          {item.parseWarning && (item.status === 'ready' || item.status === 'error') && (
+                            <Badge tone="amber">{item.parseWarning}</Badge>
                           )}
                           {item.status === 'error' && (
                             <div className="flex min-w-0 flex-wrap items-center gap-2">

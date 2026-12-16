@@ -20,8 +20,37 @@ await build({
   format: 'esm',
   packages: 'external',
 });
-const { extractStructuredFieldsFromText, parseResumeFile, readResumeText } = await import(pathToFileURL(output));
+const { extractStructuredFieldsFromText, parseHintsFromFileName, parseResumeFile, readResumeText } = await import(pathToFileURL(output));
 await unlink(output);
+
+test('repeated document extensions are removed from the candidate name suggestion', () => {
+  assert.deepEqual(parseHintsFromFileName('SyedAbidHussain _Resume.pdf.pdf'), {
+    name: 'Syed Abid Hussain',
+    title: '',
+  });
+});
+
+test('a server parsing timeout falls back to the document in the browser', async (t) => {
+  t.mock.method(AbortSignal, 'timeout', () => {
+    const controller = new AbortController();
+    queueMicrotask(() => controller.abort());
+    return controller.signal;
+  });
+  let requestAborted = false;
+  t.mock.method(globalThis, 'fetch', async (_url, { signal }) => {
+    await Promise.resolve();
+    requestAborted = signal.aborted;
+    signal.throwIfAborted();
+    return new Response(null, { status: 503 });
+  });
+  const zip = zipSync({
+    'word/document.xml': strToU8('<w:document><w:body><w:p><w:t>Priya Shah</w:t></w:p></w:body></w:document>'),
+  });
+  const parsed = await parseResumeFile(new File([zip], 'resume.docx'), new AbortController().signal);
+  assert.equal(requestAborted, true);
+  assert.equal(parsed.full_name, 'Priya Shah');
+  assert.equal(parsed.parseSource, 'document_text');
+});
 
 test('extracts DOCX paragraphs and joins text split across Word formatting runs', async () => {
   const xml = `<w:document><w:body>

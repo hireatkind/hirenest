@@ -108,7 +108,12 @@ export function parseHintsFromFileName(fileName: string): {
   name: string;
   title: string;
 } {
-  const withoutExt = fileName.replace(/\.[a-zA-Z0-9]+$/, '').replace(/_/g, ' ').trim();
+  const withoutExt = fileName
+    .trim()
+    .replace(/(?:\.(?:pdf|docx?))+$/i, '')
+    .replace(/_/g, ' ')
+    .replace(/([\p{Ll}])([\p{Lu}])/gu, '$1 $2')
+    .trim();
   const cleaned = withoutExt
     .replace(/\b(resume|cv|curriculum\s+vitae|updated|profile|final|v\d+)\b/gi, ' ')
     .replace(/\(\d+\)/g, ' ')
@@ -279,6 +284,7 @@ export async function parseResumeFile(file: File, signal?: AbortSignal): Promise
         ? null
         : (await (await import('./supabase')).supabase.auth.getSession()).data.session;
       signal?.throwIfAborted();
+      const timeout = AbortSignal.timeout(15_000);
       const res = await fetch('/api/resumes/parse', {
         method: 'POST',
         headers: {
@@ -290,7 +296,7 @@ export async function parseResumeFile(file: File, signal?: AbortSignal): Promise
           mimeType: file.type || 'application/octet-stream',
           base64Data: await arrayBufferToBase64(buffer),
         }),
-        signal,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (res.ok) {
         const { parsed } = (await res.json()) as { parsed?: ParsedCandidateResume };
@@ -301,8 +307,13 @@ export async function parseResumeFile(file: File, signal?: AbortSignal): Promise
     }
   }
 
-  const { readResumeText } = await import('./resumeText');
-  const text = await readResumeText(new Uint8Array(buffer)).catch(() => '');
+  let text = '';
+  try {
+    const { readResumeText } = await import('./resumeText');
+    text = await readResumeText(new Uint8Array(buffer));
+  } catch {
+    // A missing parser chunk or an unreadable document still permits manual entry.
+  }
   signal?.throwIfAborted();
   return extractStructuredFieldsFromText(text, file.name);
 }
