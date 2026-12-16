@@ -2,6 +2,7 @@ import { requirementListRefresh, requirementListScope } from '../../lib/requirem
 import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { usePersistedState } from '../../lib/usePersistedState';
+import { useRequirementSearch } from '../../lib/useRequirementSearch';
 import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
 import { fetchCandidateHistory, PAST_OUTCOME_LABEL } from '../../lib/candidateHistory';
 import {
@@ -134,7 +135,9 @@ export const HqRequirementsListPage: React.FC = () => {
   const [clientOrgId, setClientOrgId] = usePersistedState<string>(fk('client'), '');
   const [publicFilter, setPublicFilter] = usePersistedState<string>(fk('visibility'), '');
   const [mappingFilter, setMappingFilter] = usePersistedState<'all' | 'mapped' | 'unmapped'>(fk('mapping'), 'all');
-  const [search, setSearch] = usePersistedState<string>(fk('search'), '', searchParams.get('search') || null);
+  const { search, setSearch, query: searchQuery } = useRequirementSearch(
+    fk('search'), searchParams.get('search'), setPage,
+  );
   const [quickFilter, setQuickFilter] = usePersistedState<PipelineQuickFilter>(fk('quick'), 'all');
   const [categoryFilter, setCategoryFilter] = usePersistedState<RequirementCategoryFilterValue>(fk('category'), 'all');
   const [viewMode, setViewMode] = usePersistedState<'cards' | 'table'>(fk('view'), 'cards');
@@ -233,8 +236,8 @@ export const HqRequirementsListPage: React.FC = () => {
   const cacheScope = requirementListScope(profile);
   const { data, isLoading, error, refetch } = useQuery({
     ...requirementListRefresh,
-    queryKey: ['requirements', cacheScope, page, status, clientOrgId, publicFilter, mappingFilter, search],
-    queryFn: () =>
+    queryKey: ['requirements', cacheScope, page, status, clientOrgId, publicFilter, mappingFilter, searchQuery],
+    queryFn: ({ signal }) =>
       fetchRequirements({
         page,
         pageSize: 500,
@@ -249,7 +252,8 @@ export const HqRequirementsListPage: React.FC = () => {
               ? false
               : undefined,
         mappingFilter,
-        search,
+        search: searchQuery,
+        signal,
       }),
     retry: false,
   });
@@ -570,10 +574,7 @@ export const HqRequirementsListPage: React.FC = () => {
           <Input
             placeholder="SEARCH REQUIREMENTS..."
             value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => setSearch(e.target.value)}
           />
         </div>
         <div className="w-48">

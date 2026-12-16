@@ -49,8 +49,12 @@ export async function refreshRequirementRows(
   key: string,
   loadRows: (ids?: string[]) => Promise<Requirement[]>,
   loadVersions: () => Promise<RequirementVersion[]>,
+  unfilteredKey?: string,
 ): Promise<Requirement[]> {
-  const cached = readSnapshots().find(([scope]) => scope === key)?.[1];
+  const stored = readSnapshots();
+  const exact = stored.find(([scope]) => scope === key)?.[1];
+  // Reuse details from the same authorised list after the search verifies IDs and versions.
+  const cached = exact ?? (unfilteredKey ? stored.find(([scope]) => scope === unfilteredKey)?.[1] : undefined);
   const generation = cacheGeneration;
   let rows: Requirement[];
   if (!cached) {
@@ -82,7 +86,7 @@ export async function refreshRequirementRows(
     });
   }
 
-  if (generation === cacheGeneration) {
+  if (generation === cacheGeneration && (!unfilteredKey || !cached || exact)) {
     const updated: Snapshots = [[key, rows], ...readSnapshots().filter(([scope]) => scope !== key)];
     snapshots = updated.slice(0, maxSnapshots);
     try {

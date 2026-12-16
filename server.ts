@@ -33,7 +33,7 @@ import {
   isRequirementSoftDeleted,
   parseRequirementMeta,
 } from './src/lib/enterpriseLifecycle';
-import { extractStructuredFieldsFromText } from './src/lib/resumeParser';
+import { extractStructuredFieldsFromText, mergeResumeSkills } from './src/lib/resumeParser';
 import { registerStaffRoutes, registerStaffEnforcement } from './staffRoutes';
 import { registerVendorTeamRoutes } from './vendorTeamRoutes';
 import {
@@ -1998,10 +1998,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
                   aiParsed.total_experience_years >= 0
                     ? aiParsed.total_experience_years
                     : baseline.total_experience_years,
-                skills:
-                  Array.isArray(aiParsed.skills) && aiParsed.skills.length > 0
-                    ? aiParsed.skills.filter((skill): skill is string => typeof skill === 'string' && Boolean(skill.trim()))
-                    : baseline.skills,
+                skills: mergeResumeSkills(baseline.skills, Array.isArray(aiParsed.skills) ? aiParsed.skills : []),
                 summary:
                   typeof aiParsed.summary === 'string' && aiParsed.summary.trim()
                     ? aiParsed.summary.trim()

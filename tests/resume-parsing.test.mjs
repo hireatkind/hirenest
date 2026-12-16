@@ -123,3 +123,16 @@ test('unreadable CVs report missing data and cancelled uploads stop', async (t) 
   controller.abort();
   await assert.rejects(parseResumeFile(file, controller.signal), { name: 'AbortError' });
 });
+
+test('reads the new resume skills section, including tools outside the fallback vocabulary', () => {
+  const oldResume = extractStructuredFieldsFromText(
+    'Priya Shah\nData Engineer\nTechnical skills: PostgreSQL, Python', 'Old.docx',
+  );
+  const latest = extractStructuredFieldsFromText(
+    'Priya Shah\nData Engineer\nTechnical Skills\nTools: Databricks; Azure Synapse Analytics\n• dbt • Fivetran • DBT\nWork Experience\nTeam Lead',
+    'Updated.docx',
+  );
+  assert.ok(oldResume.skills.includes('PostgreSQL'));
+  assert.deepEqual(latest.skills, ['Databricks', 'Azure Synapse Analytics', 'dbt', 'Fivetran', 'Azure']);
+  assert.ok(!latest.skills.includes('PostgreSQL'));
+});

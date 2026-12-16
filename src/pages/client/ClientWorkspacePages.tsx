@@ -3,6 +3,7 @@ import { VendorCommercialSummary } from '../../components/domain/VendorCommercia
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
 import React, { useMemo, useState } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
+import { useRequirementSearch } from '../../lib/useRequirementSearch';
 import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS, STAGE_LABELS } from '../../lib/format';
 import { RequirementRibbon } from '../../components/domain/RequirementRibbon';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -348,10 +349,10 @@ export const ClientRequirementsPage: React.FC = () => {
     `hn:filters:client-requirements:${profile?.id ?? 'anon'}:status`,
     ''
   );
-  const [search, setSearch] = usePersistedState<string>(
+  const { search, setSearch, query: searchQuery } = useRequirementSearch(
     `hn:filters:client-requirements:${profile?.id ?? 'anon'}:search`,
-    '',
-    searchParams.get('search') || null
+    searchParams.get('search'),
+    setPage,
   );
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -368,8 +369,8 @@ export const ClientRequirementsPage: React.FC = () => {
   const cacheScope = requirementListScope(profile, isImpersonating);
   const { data, isLoading, error, refetch } = useQuery({
     ...requirementListRefresh,
-    queryKey: ['client_requirements', cacheScope, page, status, search],
-    queryFn: () =>
+    queryKey: ['client_requirements', cacheScope, page, status, searchQuery],
+    queryFn: ({ signal }) =>
       fetchRequirements({
         page,
         pageSize: 100,
@@ -378,7 +379,8 @@ export const ClientRequirementsPage: React.FC = () => {
         clientOrgId: profile?.org_id || undefined,
         onlyClientMapped: true,
         status,
-        search,
+        search: searchQuery,
+        signal,
       }),
     enabled: Boolean(profile?.org_id),
   });
@@ -522,10 +524,7 @@ export const ClientRequirementsPage: React.FC = () => {
         <Input
           placeholder="Search requirement title..."
           value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) => setSearch(e.target.value)}
         />
         <Select
           value={status}

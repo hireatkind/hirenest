@@ -32,19 +32,25 @@ import type {
 
 const DEFAULT_PAGE_SIZE = 25;
 const REQUIREMENT_REQUEST_TIMEOUT_MS = 8_000;
+
+function requirementRequestSignal(signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 const REQUIREMENT_ROW_FIELDS = '*, organizations:client_org_id(id, name)';
 const REQUIREMENT_VERSION_FIELDS = 'id, updated_at, organizations:client_org_id(id, name)';
 
 type VendorRequirementScope = VendorRequirementCapabilities & { previewOrgId?: string };
 
 /** Load approved preferences for the signed-in vendor or the vendor HQ is previewing. */
-export async function fetchCurrentVendorCapabilities(requireVendor = false): Promise<VendorRequirementScope | null> {
+export async function fetchCurrentVendorCapabilities(requireVendor = false, signal?: AbortSignal): Promise<VendorRequirementScope | null> {
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  signal?.throwIfAborted();
   if (sessionError) throw sessionError;
   if (!session) return requireVendor ? {} : null;
   const { data: profile, error: profileError } = await supabase.from('profiles')
     .select('role, org_id, status').eq('id', session.user.id)
-    .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS)).maybeSingle();
+    .abortSignal(requirementRequestSignal(signal)).maybeSingle();
   if (profileError) throw profileError;
   const isVendor = Boolean(profile?.role?.startsWith('vendor_'));
   const isActiveHq = profile?.status === 'active' && (profile.role === 'admin' || profile.role === 'recruiter');
@@ -55,7 +61,7 @@ export async function fetchCurrentVendorCapabilities(requireVendor = false): Pro
   const { data, error } = await supabase.from('organizations')
     .select('staffing_capabilities, engagement_models').eq('id', orgId)
     .or('type.eq.vendor,strategic_partner_enabled.eq.true').eq('status', 'approved')
-    .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS)).maybeSingle();
+    .abortSignal(requirementRequestSignal(signal)).maybeSingle();
   if (error) throw error;
   return { ...data, previewOrgId: previewOrgId ?? undefined };
 }
@@ -213,7 +219,7 @@ export async function syncRequirementsCatalogWithBackend(
   }
 }
 
-async function fetchVendorCatalogFromBackend(vendorOrgId?: string, required = false): Promise<{
+async function fetchVendorCatalogFromBackend(vendorOrgId?: string, required = false, signal?: AbortSignal): Promise<{
   requirements: Requirement[];
   shares: RequirementVendorShare[];
 }> {
@@ -223,7 +229,7 @@ async function fetchVendorCatalogFromBackend(vendorOrgId?: string, required = fa
     if (error || !session?.access_token) throw new Error('Sign in again to load requirements.');
     const res = await fetch(`/api/requirements/catalog${qs}`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
-      signal: AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS),
+      signal: requirementRequestSignal(signal),
     });
     if (!res.ok) throw new Error('Could not load requirements. Please try again.');
     const data = await res.json();
@@ -232,6 +238,7 @@ async function fetchVendorCatalogFromBackend(vendorOrgId?: string, required = fa
       shares: Array.isArray(data.shares) ? (data.shares as RequirementVendorShare[]) : [],
     };
   } catch {
+    signal?.throwIfAborted();
     if (required) throw new Error('Could not load requirements. Please try again.');
     return { requirements: [], shares: [] };
   }
@@ -413,13 +420,16 @@ export async function fetchRequirements(params: {
   forVendor?: boolean;
   includeDeleted?: boolean;
   cacheScope?: string | null;
+  signal?: AbortSignal;
 }): Promise<{ data: Requirement[]; count: number }> {
   const page = params.page || 1;
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
   const search = params.search?.trim();
+  const { signal } = params;
 
   if (!params.cacheScope) await hydrateDeletedRequirementsFromBackend();
-  const capabilities = params.forVendor === false ? null : await fetchCurrentVendorCapabilities(params.forVendor);
+  signal?.throwIfAborted();
+  const capabilities = params.forVendor === false ? null : await fetchCurrentVendorCapabilities(params.forVendor, signal);
 
   const scopedQuery = (fields?: typeof REQUIREMENT_VERSION_FIELDS) => {
     let query = queryRequirementsForScope(capabilities, fields)
@@ -428,13 +438,13 @@ export async function fetchRequirements(params: {
     if (params.clientOrgId) query = query.eq('client_org_id', params.clientOrgId);
     if (params.status) query = query.eq('status', params.status);
     if (params.isPublic !== undefined) query = query.eq('is_public', params.isPublic);
-    if (search) query = query.ilike('title', `%${search}%`);
+    if (search) query = query.ilike('title', `%${search.replace(/[\\%_*]/g, '\\$&')}%`);
     return query;
   };
   const readRows = async (ids?: string[]) => {
     const query = scopedQuery();
     const { data, error } = await (ids ? query.in('id', ids) : query)
-      .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS));
+      .abortSignal(requirementRequestSignal(signal));
     if (error) throw error;
     return (data || []) as Requirement[];
   };
@@ -442,23 +452,26 @@ export async function fetchRequirements(params: {
   let allRows: Requirement[];
   try {
     if (params.cacheScope) {
-      const key = JSON.stringify([
+      const scope = [
         params.cacheScope, params.forVendor, capabilities?.previewOrgId,
-        params.clientOrgId, params.status || null, params.isPublic, search || null,
-      ]);
+        params.clientOrgId, params.status || null, params.isPublic,
+      ];
+      const key = JSON.stringify([...scope, search || null]);
+      const unfilteredKey = search ? JSON.stringify([...scope, null]) : undefined;
       allRows = await refreshRequirementRows(key, readRows, async () => {
         const { data, error } = await scopedQuery(REQUIREMENT_VERSION_FIELDS)
-          .abortSignal(AbortSignal.timeout(REQUIREMENT_REQUEST_TIMEOUT_MS));
+          .abortSignal(requirementRequestSignal(signal));
         if (error) throw error;
         return (data || []) as Pick<Requirement, 'id' | 'updated_at' | 'organizations'>[];
-      });
+      }, unfilteredKey);
     } else {
       allRows = await readRows();
     }
   } catch (err) {
+    signal?.throwIfAborted();
     if (!params.forVendor) throw err;
     if (capabilities?.previewOrgId) throw new Error('Could not load requirements. Please try again.');
-    const catalog = await fetchVendorCatalogFromBackend(undefined, true);
+    const catalog = await fetchVendorCatalogFromBackend(undefined, true, signal);
     allRows = catalog.requirements.filter((r) =>
       (!params.clientOrgId || r.client_org_id === params.clientOrgId) &&
       (params.isPublic === undefined || r.is_public === params.isPublic) &&

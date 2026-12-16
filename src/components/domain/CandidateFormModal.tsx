@@ -232,7 +232,9 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
       if (parsed.parseSource === 'filename_and_heuristics') {
         setFileError('Could not read the resume text reliably. Review the filename suggestion and enter missing details manually.');
       } else {
-        setParsedSuccessBanner('Resume parsed. Review the filled fields and enter any missing details.');
+        setParsedSuccessBanner(parsed.skills.length
+          ? `Resume parsed. Review the ${parsed.skills.length} extracted skills and filled fields.`
+          : 'Resume parsed. No skills were found. Add skills manually before saving.');
       }
     } catch {
       if (!controller.signal.aborted) {
@@ -821,6 +823,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
             </div>
 
             <SkillsChipInput
+              key={resumeHash ?? 'manual'}
               label="Skills"
               skills={skills}
               onChange={(next) => {

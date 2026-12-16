@@ -7,6 +7,7 @@ import { NOTICE_OPTIONS } from '../../lib/onboarding';
 import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmploymentPanel';
 import React, { useState, useMemo } from 'react';
 import { usePersistedState } from '../../lib/usePersistedState';
+import { useRequirementSearch } from '../../lib/useRequirementSearch';
 import { formatExperienceRange, REQUIREMENT_ROLE_TYPE_LABELS } from '../../lib/format';
 import { displayClientName } from '../../lib/clientIdentity';
 import {
@@ -644,7 +645,9 @@ export const VendorRequirementsPage: React.FC = () => {
   const [page, setPage] = useState(1);
   // Filters persist (per user) until cleared, even across page refreshes.
   const fk = (name: string) => `hn:filters:vendor-requirements:${profile?.id ?? 'anon'}:${name}`;
-  const [search, setSearch] = usePersistedState<string>(fk('search'), '', searchParams.get('search') || null);
+  const { search, setSearch, query: searchQuery } = useRequirementSearch(
+    fk('search'), searchParams.get('search'), setPage,
+  );
   const [quickFilter, setQuickFilter] = usePersistedState<PipelineQuickFilter>(fk('quick'), 'all');
   const [categoryFilter, setCategoryFilter] = usePersistedState<RequirementCategoryFilterValue>(fk('category'), 'all');
   // Default to open requirements, like the HQ list.
@@ -656,8 +659,8 @@ export const VendorRequirementsPage: React.FC = () => {
   const cacheScope = requirementListScope(profile, isImpersonating);
   const { data, isLoading, error, refetch } = useQuery({
     ...requirementListRefresh,
-    queryKey: ['vendor_requirements', cacheScope, page, search],
-    queryFn: () => fetchRequirements({ page, pageSize: 100, search, forVendor: true, cacheScope }),
+    queryKey: ['vendor_requirements', cacheScope, page, searchQuery],
+    queryFn: ({ signal }) => fetchRequirements({ page, pageSize: 100, search: searchQuery, forVendor: true, cacheScope, signal }),
     enabled: Boolean(cacheScope),
   });
 
@@ -702,10 +705,7 @@ export const VendorRequirementsPage: React.FC = () => {
             <Input
               placeholder="SEARCH REQUIREMENTS..."
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => setSearch(e.target.value)}
             />
           </div>
         </div>

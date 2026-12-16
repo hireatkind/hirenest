@@ -154,17 +154,58 @@ export function parseHintsFromFileName(fileName: string): {
   };
 }
 
-function inferSkillsFromTitleAndText(title: string, text: string): string[] {
-  const combined = `${title}\n${text}`;
-  const found = new Set<string>();
+const SKILLS_HEADING = /^(?:(?:core|key|technical|professional|relevant|computer)\s+)?(?:skills(?:\s+(?:summary|highlights))?|competenc(?:y|ies)|tech(?:nology|nical)? stack|technologies(?: used)?)\s*(?:(?::|[–—-])\s*(.*))?$/i;
+const SECTION_END = /^(?:(?:professional|work|career)\s+)?(?:experience|employment(?: history)?|education|projects?(?: undertaken)?|certifications?|training|summary|profile|objective|languages spoken|achievements|publications|references|interests)(?:\s*[:–—-].*)?$/i;
+const SKILL_CATEGORY = /^(?:programming languages|languages|frameworks|libraries|tools(?: and platforms)?|platforms|databases|cloud(?: platforms)?|operating systems|methodologies|testing|reporting|software|analytics)\s*:\s*/i;
 
-  for (const item of CANONICAL_SKILLS) {
-    if (item.patterns.some((rx) => rx.test(combined))) {
-      found.add(item.label);
+export function mergeResumeSkills(...sources: unknown[][]): string[] {
+  const skills = new Map<string, string>();
+  for (const source of sources) {
+    for (const value of source) {
+      if (typeof value !== 'string') continue;
+      const skill = value.trim().replace(/\s+/g, ' ');
+      if (skill && !skills.has(skill.toLowerCase())) skills.set(skill.toLowerCase(), skill);
+      if (skills.size === 60) return Array.from(skills.values());
     }
   }
+  return Array.from(skills.values());
+}
 
-  return Array.from(found).slice(0, 12);
+function extractListedSkills(lines: string[]): string[] {
+  const skills: string[] = [];
+  let linesRemaining = 0;
+  for (const line of lines) {
+    const heading = line.match(SKILLS_HEADING);
+    if (heading) {
+      linesRemaining = 16;
+      if (!heading[1]) continue;
+    } else if (!linesRemaining) {
+      continue;
+    } else if (SECTION_END.test(line)) {
+      linesRemaining = 0;
+      continue;
+    }
+
+    linesRemaining -= 1;
+    const content = (heading?.[1] ?? line).replace(SKILL_CATEGORY, '');
+    const entries = content.split(/[,;|•●▪·]/);
+    for (const entry of entries) {
+      const skill = entry.replace(/^\s*[-–—*]+\s*/, '').trim().replace(/[.;]$/, '');
+      if (skill && skill.length <= 65 && skill.split(/\s+/).length <= 7 &&
+        /^[\p{L}\p{N}.][\p{L}\p{N} .+#/&()_-]*$/u.test(skill) &&
+        /\p{L}/u.test(skill)) {
+        skills.push(skill);
+      }
+    }
+  }
+  return skills;
+}
+
+function inferSkillsFromTitleAndText(title: string, text: string, lines: string[]): string[] {
+  const combined = `${title}\n${text}`;
+  const inferred = CANONICAL_SKILLS.filter(item => item.patterns.some(pattern => pattern.test(combined)))
+    .map(item => item.label);
+  return mergeResumeSkills(extractListedSkills(lines), inferred);
 }
 
 function inferExperienceYears(text: string): number | null {
@@ -242,7 +283,7 @@ export function extractStructuredFieldsFromText(
     : isNameLine(fileHints.name) ? fileHints.name : '';
   const current_title = headerTitle || (ROLE_KEYWORDS.test(fileHints.title) ? fileHints.title : '');
   const total_experience_years = inferExperienceYears(text);
-  const skills = inferSkillsFromTitleAndText(headerTitle || '', text);
+  const skills = inferSkillsFromTitleAndText(headerTitle || '', text, lines);
   const summaryIndex = lines.findIndex((line) => /^(?:(?:professional|career)\s+)?summary\s*:?$/i.test(line));
   const summaryLine = summaryIndex < 0 ? '' : lines[summaryIndex + 1] || '';
   const summary = RESUME_HEADING.test(summaryLine) ? '' : summaryLine;
