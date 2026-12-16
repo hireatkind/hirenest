@@ -230,9 +230,9 @@ export const SubmissionDetailDrawer: React.FC<{
   });
 
   const { data: interviewsData } = useQuery({
-    queryKey: ['submission_interviews', submissionId, clientOrgId],
-    queryFn: () => fetchInterviews({ submissionId: submissionId!, clientOrgId }),
-    enabled: Boolean(submissionId),
+    queryKey: ['submission_interviews', submissionId, clientOrgId, vendorOrgId],
+    queryFn: () => fetchInterviews({ submissionId: submissionId!, clientOrgId, vendorOrgId }),
+    enabled: Boolean(submissionId && submission),
   });
 
   const { data: qualityData } = useQuery({

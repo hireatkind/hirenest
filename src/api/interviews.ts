@@ -144,21 +144,28 @@ export async function fetchInterviewFeedbackList(params: {
   page?: number;
   pageSize?: number;
   interviewId?: string;
+  vendorOrgId?: string | null;
 }): Promise<{ data: InterviewFeedback[]; count: number }> {
   const page = params.page || 1;
   const pageSize = params.pageSize || DEFAULT_PAGE_SIZE;
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
+  if (params.vendorOrgId === null) return { data: [], count: 0 };
+  const fields = params.vendorOrgId
+    ? '*, interviews:interview_id!inner(*, submissions:submission_id!inner(id, vendor_org_id, candidates:candidate_id(id, full_name), requirements:requirement_id(id, title)))'
+    : '*, interviews:interview_id(*, submissions:submission_id(*, candidates:candidate_id(id, full_name), requirements:requirement_id(id, title), organizations:vendor_org_id(id, name)))';
+
   let query = supabase
     .from('interview_feedback')
-    .select(
-      '*, interviews:interview_id(*, submissions:submission_id(*, candidates:candidate_id(id, full_name), requirements:requirement_id(id, title), organizations:vendor_org_id(id, name)))',
-      { count: 'exact' }
-    )
+    .select(fields, { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(from, to);
 
+  if (params.vendorOrgId) {
+    query = query.eq('interviews.submissions.vendor_org_id', params.vendorOrgId)
+      .eq('visible_to_vendor', true);
+  }
   if (params.interviewId) query = query.eq('interview_id', params.interviewId);
 
   const { data, error, count } = await query;

@@ -3046,7 +3046,7 @@ export const VendorRatingsPage: React.FC = () => {
 
   const { data: sharedInterviewFb } = useQuery({
     queryKey: ['vendor_shared_interview_fb', profile?.org_id],
-    queryFn: () => fetchInterviewFeedbackList({ page: 1, pageSize: 25 }),
+    queryFn: () => fetchInterviewFeedbackList({ page: 1, pageSize: 25, vendorOrgId: profile?.org_id ?? null }),
     enabled: Boolean(profile?.org_id),
   });
 
