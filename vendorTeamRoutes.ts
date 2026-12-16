@@ -1,4 +1,5 @@
 import type express from 'express';
+import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { matchesVendorCapabilities } from './src/lib/vendorRequirementEligibility';
 import { sendInviteEmailViaResend } from './emailService';
@@ -158,6 +159,57 @@ export function registerVendorTeamRoutes(app: express.Express, deps: Deps): void
     }
     const emailSent = await sendAgencyActivation(ctx.admin, email);
     res.json({ ok: true, userId: uid, invited: true, emailSent });
+  });
+
+  app.post('/api/vendor/team/invitation-requests', async (req, res) => {
+    const ctx = await guard(req, res);
+    if (!ctx) return;
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const role = body.role;
+    if (!name || name.length > 120 || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !isVendorRole(role)) {
+      res.status(400).json({ error: 'Enter a name, valid email and agency role.' });
+      return;
+    }
+
+    const [organization, requester, admins] = await Promise.all([
+      ctx.admin.from('organizations').select('name').eq('id', ctx.orgId).maybeSingle(),
+      ctx.admin.from('profiles').select('email').eq('id', ctx.userId).eq('org_id', ctx.orgId).maybeSingle(),
+      ctx.admin.from('profiles').select('id, organization:org_id!inner(type)')
+        .eq('role', 'admin').eq('status', 'active').eq('organization.type', 'internal'),
+    ]);
+    if (organization.error || !organization.data || requester.error || !requester.data?.email || admins.error || !admins.data?.length) {
+      res.status(503).json({ error: 'HQ could not receive the request. Try again shortly.' });
+      return;
+    }
+
+    const orgName = organization.data.name;
+    const requesterEmail = requester.data.email;
+    const requestedRole = role === 'vendor_admin' ? 'Vendor Admin' : 'Vendor Recruiter';
+    const day = new Date().toISOString().slice(0, 10);
+    const notifications = admins.data.map(({ id: userId }) => {
+      // Keep same-day retries for the same request from creating duplicate alerts.
+      const hash = createHash('sha256')
+        .update(JSON.stringify(['vendor_team_invitation_request', ctx.orgId, userId, email, role, day]))
+        .digest('hex');
+      const id = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
+      return {
+        id,
+        user_id: userId,
+        kind: 'account',
+        title: 'Agency team invitation requested',
+        body: `${requesterEmail} requested ${requestedRole} access for ${name} (${email}) at ${orgName}. Verify the request, then approve the agency email domain in Organizations or assign the verified user in Users.`,
+        link: '/admin/users',
+      };
+    });
+    const { error } = await ctx.admin.from('notifications').upsert(notifications, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) {
+      res.status(503).json({ error: 'HQ could not receive the request. Try again shortly.' });
+      return;
+    }
+    res.status(202).json({ ok: true });
   });
 
   async function sendAgencyActivation(admin: SupabaseClient, email: string): Promise<boolean> {

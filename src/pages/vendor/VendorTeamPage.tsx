@@ -54,12 +54,28 @@ export const VendorTeamPage: React.FC = () => {
     queryFn: () => call<{ members: Member[]; currentUserId: string; agencyEmailDomain: string | null }>('/api/vendor/team'),
   });
 
+  const agencyEmailDomain = q.data?.agencyEmailDomain;
+  const email = form.email.trim().toLowerCase();
+  const emailOk = email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
+  const needsReview = !agencyEmailDomain || (emailOk && email.split('@')[1] !== agencyEmailDomain);
+
   const invite = useMutation({
-    mutationFn: () => call<{ ok: boolean; userId: string; emailSent: boolean }>('/api/vendor/team', { method: 'POST', body: JSON.stringify(form) }),
+    mutationFn: async (requestReview: boolean) => {
+      if (requestReview) {
+        await call('/api/vendor/team/invitation-requests', {
+          method: 'POST', body: JSON.stringify({ name: form.name, email, role: form.role }),
+        });
+        return { requested: true as const };
+      }
+      const data = await call<{ emailSent: boolean }>('/api/vendor/team', { method: 'POST', body: JSON.stringify(form) });
+      return { requested: false as const, emailSent: data.emailSent };
+    },
     onSuccess: (data) => {
       setOpen(false);
       qc.invalidateQueries({ queryKey: teamKey });
-      toast(data.emailSent
+      toast(data.requested
+        ? { title: 'Request sent to HireNest', description: 'HQ will review the requested access before inviting the user.', tone: 'success' }
+        : data.emailSent
         ? { title: 'Invitation sent', description: 'The member will receive an email to set their password.', tone: 'success' }
         : { title: 'User added', description: 'Email delivery failed. Use Resend invitation on their row.', tone: 'info' });
       setForm({ name: '', email: '', mobile: '', designation: '', department: '', business_role: '', role: 'vendor_recruiter' });
@@ -87,9 +103,7 @@ export const VendorTeamPage: React.FC = () => {
   if (q.error || !q.data) {
     return <ErrorState message={(q.error as Error)?.message || 'Could not load your team.'} onRetry={() => q.refetch()} />;
   }
-  const { members, currentUserId, agencyEmailDomain } = q.data;
-  const email = form.email.trim().toLowerCase();
-  const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.split('@')[1] === agencyEmailDomain;
+  const { members, currentUserId } = q.data;
 
   return (
     <div className="space-y-6">
@@ -97,8 +111,8 @@ export const VendorTeamPage: React.FC = () => {
         title="Agency team"
         description={agencyEmailDomain
           ? `Invite people with an @${agencyEmailDomain} address. HireNest can approve other addresses.`
-          : 'HireNest can configure your agency email domain or assign team members directly.'}
-        actions={<Button disabled={!agencyEmailDomain} onClick={() => setOpen(true)}>Add user</Button>}
+          : 'Request invitations through HireNest until your agency email domain is approved.'}
+        actions={<Button onClick={() => setOpen(true)}>Add user</Button>}
       />
 
       {profile?.org_id && <OrganizationTeam orgId={profile.org_id} />}
@@ -177,12 +191,18 @@ export const VendorTeamPage: React.FC = () => {
         </div>
       )}
 
-      <Dialog open={open} onClose={() => setOpen(false)} title="Add user to your agency" description="They get an email to set their password.">
+      <Dialog open={open} onClose={() => setOpen(false)} title="Add user to your agency" description={needsReview
+        ? 'HireNest will review the request before granting agency access.'
+        : 'The new user receives an email to set their password.'}>
         <div className="space-y-3">
           <Input label="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <Input label="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          <Input label="Mobile (optional)" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
-          {(['designation','department','business_role'] as const).map(key=><Input key={key} label={key.replaceAll('_',' ')} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/>)}
+          {!needsReview && (
+            <>
+              <Input label="Mobile (optional)" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} />
+              {(['designation','department','business_role'] as const).map(key=><Input key={key} label={key.replaceAll('_',' ')} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/>)}
+            </>
+          )}
           <Select
             label="Role"
             value={form.role}
@@ -195,8 +215,8 @@ export const VendorTeamPage: React.FC = () => {
           <p className="text-[12px] text-[var(--text-tertiary)]">{ROLE_DESCRIPTION[form.role]}</p>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button disabled={!form.name.trim() || !emailOk || invite.isPending} onClick={() => invite.mutate()}>
-              {invite.isPending ? 'Sending…' : 'Send invitation'}
+            <Button disabled={!form.name.trim() || form.name.trim().length > 120 || !emailOk || invite.isPending} onClick={() => invite.mutate(needsReview)}>
+              {invite.isPending ? 'Sending…' : needsReview ? 'Send request to HireNest' : 'Send invitation'}
             </Button>
           </div>
         </div>

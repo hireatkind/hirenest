@@ -127,12 +127,15 @@ test('vendor routes reject cross-domain invitations and never send reset URLs to
   let freshIdentity = false;
   let emailsSent = 0;
   let patchCalls = 0;
+  let agencyDomain = 'example.org';
+  let actorRole = 'vendor_admin';
+  let alerts = [];
   const database = {
     rpc: async (name, args) => {
       if (name === 'vendor_team_access_context') {
         assert.equal(args.p_actor_id, actor);
         assert.equal(args.p_org_id, agency);
-        return { data: { domain: 'example.org', member_ids: [actor, sameDomain] } };
+        return { data: { domain: agencyDomain, member_ids: [actor, sameDomain] } };
       }
       if (name === 'link_new_vendor_team_user') {
         assert.equal(args.p_user_id, newUser);
@@ -168,13 +171,50 @@ test('vendor routes reject cross-domain invitations and never send reset URLs to
   database.from = new Proxy(database.from, {
     apply(target, self, args) {
       if (args[0] === 'access_audit_log') return { insert: async () => ({ error: null }) };
+      if (args[0] === 'organizations') {
+        const lookup = {
+          select: () => lookup,
+          eq: (_key, id) => { assert.equal(id, agency); return lookup; },
+          maybeSingle: async () => ({ data: { name: 'Example Agency' } }),
+        };
+        return lookup;
+      }
+      if (args[0] === 'notifications') return {
+        upsert: async (rows, options) => {
+          assert.deepEqual(options, { onConflict: 'id', ignoreDuplicates: true });
+          alerts = rows;
+          return { error: null };
+        },
+      };
+      if (args[0] === 'profiles') return {
+        select(fields) {
+          if (fields.includes('organization:')) {
+            const filters = [];
+            const query = {
+              eq: (column, value) => {
+                filters.push([column, value]);
+                return filters.length === 3 ? Promise.resolve({ data: [{ id: admin }] }) : query;
+              },
+            };
+            return query;
+          }
+          if (fields === 'email') {
+            const query = {
+              eq: () => query,
+              maybeSingle: async () => ({ data: { email: 'lead@example.org' } }),
+            };
+            return query;
+          }
+          return Reflect.apply(target, self, args).select(fields);
+        },
+      };
       return Reflect.apply(target, self, args);
     },
   });
   registerVendorTeamRoutes(app, {
     authenticate: async (_req, opts) => {
       assert.equal(opts.strict, true);
-      return { ok: true, userId: actor, role: 'vendor_admin', orgId: agency };
+      return { ok: true, userId: actor, role: actorRole, orgId: agency };
     },
     getAdmin: () => database,
   });
@@ -204,4 +244,21 @@ test('vendor routes reject cross-domain invitations and never send reset URLs to
   assert.equal(emailsSent, 2);
   assert.equal((await call('patch /api/vendor/team/:id', { params: { id: foreign }, body: {status:'suspended'} })).status, 404);
   assert.equal(patchCalls, 1);
+
+  agencyDomain = null;
+  assert.equal((await invite('unverified@example.org')).status, 403);
+  const requestKey = 'post /api/vendor/team/invitation-requests';
+  const body = { name: 'New Recruiter', email: 'unverified@example.org', role: 'vendor_recruiter', orgId: otherAgency };
+  assert.equal((await call(requestKey, { body })).status, 202);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].user_id, admin);
+  assert.match(alerts[0].body, /unverified@example.org.*Example Agency/);
+  const requestId = alerts[0].id;
+  assert.equal((await call(requestKey, { body })).status, 202);
+  assert.equal(alerts[0].id, requestId);
+  assert.equal(created, 2, 'requests never create accounts');
+  assert.equal(emailsSent, 2, 'requests never send an activation email');
+
+  actorRole = 'vendor_recruiter';
+  assert.equal((await call(requestKey, { body })).status, 403);
 });
