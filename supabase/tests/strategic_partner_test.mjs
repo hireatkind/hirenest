@@ -178,6 +178,31 @@ assert.equal((await q('select resume_path from candidates where id=$1', [sourced
 await as(admin, () => q("select public.review_candidate_evidence_document($1,'accepted','evidence_uploaded','Revised resume reviewed')", [revisionId]));
 assert.equal((await q('select resume_path from candidates where id=$1', [sourced.candidate]))[0].resume_path, newResumePath);
 
+const importingRecruiter = crypto.randomUUID();
+await q('insert into auth.users(id,email) values($1,$2)', [importingRecruiter, 'importer@test.example']);
+await q("update profiles set role='recruiter', status='active', org_id=(select id from organizations where type='internal') where id=$1", [importingRecruiter]);
+await q("insert into staff_members(user_id,system_role,extra_restricted_fields) values($1,'recruiter',array['salary'])", [importingRecruiter]);
+const otherCandidate = await as(admin, () => create('Other Import', 'other-import@test.example', '9900000013'));
+await as(importingRecruiter, async () => {
+  const candidate = await create('Recruiter Import', 'recruiter-import@test.example', '9900000012');
+  assert.equal((await q("select private.can_access_candidate_employment($1,'edit') as allowed", [candidate]))[0].allowed, false);
+  const register = (id, name, authorized = true, kind = 'resume') => q(`select public.register_candidate_evidence_document(
+    $1,null,null,$5,$2,$3,'application/pdf',500,repeat('b',64),'recruiter_portal',$4,'{}'::jsonb
+  ) as id`, [id, id + '/' + name, name, authorized, kind]);
+  for (const [id, name] of [[candidate, 'first.pdf'], [candidate, 'second.pdf'], [otherCandidate, 'other.pdf']]) {
+    await q("insert into storage.objects(bucket_id,name) values('resumes',$1)", [id + '/' + name]);
+  }
+  await assert.rejects(register(otherCandidate, 'other.pdf'), /Candidate evidence upload denied/);
+  await assert.rejects(register(candidate, 'first.pdf', false), /Candidate authorization is required/);
+  await assert.rejects(register(candidate, 'first.pdf', true, 'supporting'), /Candidate evidence upload denied/);
+  await assert.rejects(register(candidate, 'missing.pdf'), /Candidate evidence upload denied/);
+  const [resume] = await register(candidate, 'first.pdf');
+  assert.deepEqual(await q(
+    'select version_number, review_status from public.candidate_evidence_documents where id=$1', [resume.id],
+  ), [{ version_number: 1, review_status: 'pending' }]);
+  await assert.rejects(register(candidate, 'second.pdf'), /Candidate evidence upload denied/);
+});
+
 const [vendorShare] = await q('select id from requirement_vendor_shares where requirement_id=$1 and vendor_org_id=$2',[partnerReq,vendorOrg]);
 await db.exec('set role service_role');
 assert.equal((await q('select public.vendor_reminder_recipient($1) as email',[vendorShare.id]))[0].email,'team@vendor.example');

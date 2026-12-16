@@ -462,6 +462,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
               ? {
                   ...r,
                   status: 'created',
+                  existingCandidateId: result.candidate_id,
                   statusMessage: importWarning || (result.employment_saved === false
                     ? result.employment_message || 'Created; employment details were skipped because your role does not have access.'
                     : 'Created'),
@@ -1021,6 +1022,17 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
                           )}
                           {item.status === 'created' && item.statusMessage && item.statusMessage !== 'Created' && (
                             <Badge tone="amber">{item.statusMessage}</Badge>
+                          )}
+                          {item.status === 'created' && item.existingCandidateId && (
+                            <a
+                              href={`${window.location.pathname.startsWith('/vendor') ? '/vendor' : isAdmin ? '/admin' : '/recruiter'}/candidates/${item.existingCandidateId}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--rich-blue-600)] hover:underline"
+                            >
+                              Open candidate
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
                           )}
                           {item.status === 'duplicate' && (
                             <div className="flex items-center gap-1.5">
