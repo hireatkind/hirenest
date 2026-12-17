@@ -48,6 +48,26 @@ test('vendor resume requests include the upload path and latest-version policy',
     'Please include project evidence.');
 });
 
+test('skills split across resume lines count in both the score and evidence', () => {
+  const submission = {
+    id: 'submission', candidate_id: 'candidate', requirement_id: 'requirement',
+    stage: 'recruiter_review', is_valid: true, source: 'vendor',
+    requirements: { id: 'requirement', title: 'Operations Manager',
+      skills: ['Clinical Operations', 'Site Monitoring', 'Protocol Compliance'], min_experience: 5 },
+    candidates: { id: 'candidate', full_name: 'Synthetic candidate', skills: ['SQL'] },
+  };
+  const resume = {
+    version: 2, hash: '2'.repeat(64), path: 'candidate/v2.pdf', title: 'Operations Manager',
+    skills: [], summary: '', location: null, years: 6,
+    text: 'Led Clinical\nOperations, Site\nMonitoring and Protocol\nCompliance.',
+  };
+
+  const scored = buildSubmissionValidationRecord(submission, null, resume).matchSummary;
+  assert.deepEqual(scored.skills.map(({ status }) => status), ['matched', 'matched', 'matched']);
+  assert.ok(scored.jdMatchPercentage > 25);
+  assert.equal(scored.resumeVersion, 'v2');
+});
+
 test('same resume keeps recruiter-reviewed evidence and score, with real experience bounds', () => {
   const submission = {
     id: 'submission', candidate_id: 'candidate', requirement_id: 'requirement', stage: 'recruiter_review',

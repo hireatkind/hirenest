@@ -403,7 +403,7 @@ function buildDefaultQuestionsForSkills(
   });
 }
 
-const SUBMISSION_MATCH_VERSION = 'HireNest submission match v2.5';
+const SUBMISSION_MATCH_VERSION = 'HireNest submission match v2.6';
 
 export type SubmissionMatchSummary = SubmissionValidationRecord['matchSummary'];
 
@@ -524,7 +524,6 @@ export function buildSubmissionValidationRecord(
   }
 
   const matchedLower = new Set(matchCalc.matchedSkills.map((s) => s.toLowerCase().trim()));
-  const candSkillsLower = new Set(candSkills.map((s) => s.toLowerCase().trim()));
   const candSummaryLower = candSummary.toLowerCase();
 
   const skillsMatrix: SkillEvidenceItem[] = reqSkills.map((sk, idx) => {
@@ -540,10 +539,8 @@ export function buildSubmissionValidationRecord(
     }
 
     const inSummary = candSummaryLower.includes(key);
-    const inCandSkills = candSkillsLower.has(key);
-    const isDirectMatch = matchedLower.has(key) || inCandSkills;
 
-    if (isDirectMatch || inSummary) {
+    if (matchedLower.has(key)) {
       return {
         skill: sk,
         category,

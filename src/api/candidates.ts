@@ -347,28 +347,46 @@ export async function fetchCandidateEvidenceHistory(candidateId: string) {
 }
 
 /** Registered resume revisions are ordered by version, including pending uploads. */
+const RESUME_MATCH_DOCUMENT_FIELDS = 'id,version_number,file_name,storage_path,sha256,review_status,parsed_claims';
+
 export async function fetchLatestCandidateResume(candidateId: string) {
   const { data, error } = await supabase
     .from('candidate_evidence_documents')
-    .select('id,version_number,file_name,storage_path,sha256,review_status,parsed_claims')
+    .select(RESUME_MATCH_DOCUMENT_FIELDS)
     .eq('candidate_id', candidateId)
     .eq('document_kind', 'resume')
-    .order('version_number', { ascending: false })
-    .limit(1)
+    .eq('is_latest_candidate_submitted', true)
     .maybeSingle();
   if (error) throw error;
   return data;
 }
 
-export async function fetchLatestSubmissionResumeVersions(candidateIds: string[]) {
+type ResumeMatchDocumentRow = NonNullable<Awaited<ReturnType<typeof fetchLatestCandidateResume>>>;
+
+export async function fetchLatestSubmissionResumeVersions(
+  candidateIds: string[],
+): Promise<Record<string, ResumeMatchDocumentRow>> {
   const { data, error } = await supabase
     .from('candidate_evidence_documents')
-    .select('candidate_id,version_number,sha256,review_status')
+    .select(`candidate_id,${RESUME_MATCH_DOCUMENT_FIELDS}`)
     .in('candidate_id', candidateIds)
     .eq('document_kind', 'resume')
     .eq('is_latest_candidate_submitted', true);
   if (error) throw error;
   return Object.fromEntries((data ?? []).map((row) => [row.candidate_id, row]));
+}
+
+export function resumeMatchInputQueryOptions(
+  document: Awaited<ReturnType<typeof fetchLatestCandidateResume>> | undefined,
+  viewerId: string | undefined,
+) {
+  return {
+    queryKey: ['resume_matching_input', viewerId, document?.id, document?.sha256, document?.review_status],
+    queryFn: () => readCandidateResumeForMatch(document!),
+    enabled: Boolean(document && document.review_status !== 'rejected'),
+    staleTime: Infinity,
+    retry: false as const,
+  };
 }
 
 export async function readCandidateResumeForMatch(

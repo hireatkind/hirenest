@@ -710,16 +710,19 @@ export function extractCandidateProfileSignals(candidate: Candidate): {
   inferredSkills: string[];
   allSkills: string[];
   corpusText: string;
+  normalizedCorpusText: string;
   titleTokens: Set<string>;
 } {
   const rawSkills = Array.isArray(candidate.skills) ? candidate.skills : [];
   const explicitSkills = decomposeCompoundSkills(rawSkills);
 
   const parsedDataStr = candidate.parsed_data ? JSON.stringify(candidate.parsed_data) : '';
+  const resumeText = candidate.parsed_data?.resume_text;
   const corpusText = [
     candidate.current_title || '',
     candidate.summary || '',
     explicitSkills.join(' '),
+    typeof resumeText === 'string' ? resumeText : '',
     parsedDataStr,
   ]
     .join(' ')
@@ -772,6 +775,7 @@ export function extractCandidateProfileSignals(candidate: Candidate): {
     inferredSkills,
     allSkills: [...explicitSkills, ...inferredSkills],
     corpusText,
+    normalizedCorpusText: normalizeText(corpusText),
     titleTokens,
   };
 }
@@ -952,8 +956,8 @@ function evaluateSingleSkillMatch(
   // 2. Direct phrase presence in candidate's full resume corpus with exact word boundaries
   if (normReq.length >= 3) {
     const escapedReq = normReq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const phraseRegex = new RegExp(`\\b${escapedReq}\\b`, 'i');
-    if (phraseRegex.test(candidateSignals.corpusText)) {
+    const phraseRegex = new RegExp(`(?<!\\w)${escapedReq}(?!\\w)`, 'i');
+    if (phraseRegex.test(candidateSignals.normalizedCorpusText)) {
       return { credit: 0.95, matchedLabel: reqSkill };
     }
   }

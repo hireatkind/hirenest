@@ -102,7 +102,7 @@ import { ScreeningScorecard } from './ScreeningScorecard';
 import { aiInterviewApi } from '../../api/aiInterviews';
 import {
   fetchCandidateEvidenceHistory, fetchCandidateMatchHistory, fetchLatestCandidateResume,
-  getResumeSignedUrl, readCandidateResumeForMatch, reviewCandidateEvidenceDocument,
+  getResumeSignedUrl, resumeMatchInputQueryOptions, reviewCandidateEvidenceDocument,
 } from '../../api/candidates';
 import { useToast } from '../ui/Toast';
 import type { AppRole, Interview, SubmissionStage } from '../../types/db';
@@ -140,8 +140,9 @@ export const SubmissionDetailDrawer: React.FC<{
     | 'decision_gate'
     | 'pipeline_history';
   onUpdated?: () => void;
-  onMatchAnalyzed?: (record: SubmissionValidationRecord) => void;
-}> = ({ submissionId, onClose, role: propRole, initialTab, onUpdated, onMatchAnalyzed }) => {
+  pipelineValidation?: SubmissionValidationRecord | null;
+  pipelineValidationPending?: boolean;
+}> = ({ submissionId, onClose, role: propRole, initialTab, onUpdated, pipelineValidation, pipelineValidationPending }) => {
   const { profile } = useAuth();
   const role: AppRole = propRole || profile?.role || 'recruiter';
   const { toast } = useToast();
@@ -254,12 +255,7 @@ export const SubmissionDetailDrawer: React.FC<{
     refetchInterval: 15_000,
     refetchOnWindowFocus: true,
   });
-  const latestResumeInput = useQuery({
-    queryKey: ['resume_matching_input', latestResume.data?.id, latestResume.data?.review_status, profile?.id],
-    queryFn: () => readCandidateResumeForMatch(latestResume.data!),
-    enabled: Boolean(submissionId && canMatchNewest && latestResume.data),
-    retry: false,
-  });
+  const latestResumeInput = useQuery(resumeMatchInputQueryOptions(latestResume.data, profile?.id));
   const resumeMatchInput = canMatchNewest ? latestResumeInput.data : undefined;
   const clientFitment = useQuery({
     queryKey: ['client_submission_fitment', clientOrgId, submissionId],
@@ -270,10 +266,14 @@ export const SubmissionDetailDrawer: React.FC<{
     retry: false,
   });
   const approvedFitment = isClient ? clientFitment.data : undefined;
-  const resumeMatchLoading = canMatchNewest
-    ? latestResume.isPending || Boolean(latestResume.data && latestResumeInput.isPending)
-    : isClient && clientFitment.isPending;
-  const resumeMatchError = canMatchNewest ? latestResume.error || latestResumeInput.error : isClient ? clientFitment.error : null;
+  const resumeRejected = latestResume.data?.review_status === 'rejected';
+  const resumeMatchLoading = pipelineValidationPending || (canMatchNewest
+    ? latestResume.isPending || Boolean(latestResume.data && !resumeRejected && latestResumeInput.isPending)
+    : isClient && clientFitment.isPending);
+  const resumeMatchError = canMatchNewest
+    ? latestResume.error || latestResumeInput.error ||
+      (resumeRejected ? `Resume v${latestResume.data?.version_number} was rejected. Upload a new revision to run matching.` : null)
+    : isClient ? clientFitment.error : null;
   const clientVersionLabel = approvedFitment?.resumeVersion ? `v${approvedFitment.resumeVersion}` : 'Shared profile';
   const resumeScoreIsCurrent = approvedFitment
     ? valRecord?.matchSummary.resumeVersion === clientVersionLabel
@@ -313,8 +313,8 @@ export const SubmissionDetailDrawer: React.FC<{
     }
     if (resumeMatchLoading || resumeMatchError) return;
     let cancelled = false;
-    const loadValidation = approvedFitment
-      ? Promise.resolve(buildSubmissionValidationRecord(submission))
+    const loadValidation = approvedFitment || pipelineValidation !== undefined
+      ? Promise.resolve(buildSubmissionValidationRecord(submission, pipelineValidation, resumeMatchInput))
       : fetchSubmissionValidationApi(submission, resumeMatchInput);
     loadValidation.then((loaded) => {
       if (!cancelled) {
@@ -350,13 +350,7 @@ export const SubmissionDetailDrawer: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [submission, resumeMatchInput, resumeMatchLoading, resumeMatchError, approvedFitment]);
-
-  useEffect(() => {
-    if (valRecord && valRecord.submissionId === submissionId && resumeScoreIsCurrent && !resumeMatchLoading && !resumeMatchError) {
-      onMatchAnalyzed?.(valRecord);
-    }
-  }, [valRecord, submissionId, resumeScoreIsCurrent, resumeMatchLoading, resumeMatchError, onMatchAnalyzed]);
+  }, [submission, resumeMatchInput, resumeMatchLoading, resumeMatchError, approvedFitment, pipelineValidation]);
 
   useEffect(() => {
     if (initialTab) {
@@ -408,6 +402,13 @@ export const SubmissionDetailDrawer: React.FC<{
       });
       valRecordRef.current = saved;
       setValRecord(saved);
+      if (isHq) {
+        await queryClient.cancelQueries({ queryKey: ['submission_validations_all'] });
+        queryClient.setQueryData<Record<string, SubmissionValidationRecord>>(
+          ['submission_validations_all'],
+          (current) => current ? { ...current, [saved.submissionId]: saved } : undefined,
+        );
+      }
       queryClient.invalidateQueries({ queryKey: ['submission_validations_map'] });
       queryClient.invalidateQueries({ queryKey: ['submission_validations_vendor'] });
       queryClient.invalidateQueries({ queryKey: ['vendor_submissions_list'] });
