@@ -258,7 +258,31 @@ await as(partnerVendorOnly, async () => {
   await assert.rejects(postInWorkspace(crypto.randomUUID()), /Client Manager access/);
 });
 await q("update requirements set currency=currency||'|commercial='||$2 where id=$1", [partnerReq, clientCommission]);
-await q(`update submissions set shared_with_client_at=now(),stage='client_review' where id=$1`,[sourced.submission]);
+const shareWithClient = () => q(
+  "select public.transition_submission($1,'client_review','Approved and submitted to client')",
+  [sourced.submission],
+);
+await as(admin, async () => {
+  assert.deepEqual(await q('select stage, shared_with_client_at from submissions where id=$1', [sourced.submission]), [
+    { stage: 'recruiter_review', shared_with_client_at: null },
+  ]);
+  await assert.rejects(shareWithClient(), /Admin Recruiter approval required/);
+});
+await q('update submission_assessments set reviewed_at=now() where submission_id=$1', [sourced.submission]);
+await q(`with completed_interview as (
+  insert into interviews(submission_id, round_type, round_number, scheduled_at, status, created_by)
+  values ($1, 'initial_screening', 1, now(), 'completed', $2) returning id
+)
+insert into validation_interviews(submission_id, interview_id, attendance, recommendation, conducted_by)
+select $1, id, 'attended', 'approve', $2 from completed_interview`, [sourced.submission, admin]);
+await q(`update submission_clarifications set status='resolved', resolved_at=now() where submission_id=$1`,
+  [sourced.submission]);
+await as(admin, () => q('select public.approve_submission($1)', [sourced.submission]));
+await as(partnerVendorOnly, async () => {
+  assert.deepEqual((await hiringActivity()).candidates, []);
+  await assert.rejects(shareWithClient(), /FORBIDDEN/);
+});
+await as(admin, shareWithClient);
 await as(partnerVendorOnly, async () => {
   const visible = (await hiringActivity()).candidates;
   assert.deepEqual(visible.map(candidate => candidate.id), [sourced.submission]);
