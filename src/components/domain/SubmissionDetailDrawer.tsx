@@ -274,6 +274,7 @@ export const SubmissionDetailDrawer: React.FC<{
     ? latestResume.error || latestResumeInput.error ||
       (resumeRejected ? `Resume v${latestResume.data?.version_number} was rejected. Upload a new revision to run matching.` : null)
     : isClient ? clientFitment.error : null;
+  const showPipelineWhileMatchUnavailable = isHq && Boolean(resumeMatchError);
   const clientVersionLabel = approvedFitment?.resumeVersion ? `v${approvedFitment.resumeVersion}` : 'Shared profile';
   const resumeScoreIsCurrent = approvedFitment
     ? valRecord?.matchSummary.resumeVersion === clientVersionLabel
@@ -281,6 +282,8 @@ export const SubmissionDetailDrawer: React.FC<{
         valRecord?.matchSummary.resumeVersion === `v${resumeMatchInput.version}` &&
         valRecord.matchSummary.resumeHashPrefix === resumeMatchInput.hash.slice(0, 10)
       );
+  const validationReady = Boolean(submission && valRecord?.submissionId === submission.id &&
+    !resumeMatchLoading && !resumeMatchError && resumeScoreIsCurrent);
 
   useEffect(() => {
     if (!canMatchNewest || !submission?.candidate_id) return;
@@ -1121,7 +1124,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
   };
 
   const handleConfirmTransition = async () => {
-    if (!submission || !targetStage) return;
+    if (!submission || !targetStage || !validationReady) return;
     if (
       targetStage === 'client_review' &&
       valRecord &&
@@ -1277,8 +1280,13 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       ) : resumeMatchError ? (
         <div className="space-y-3">
           <ErrorState
-            message={mapSupabaseError(resumeMatchError)}
-            onRetry={() => { void (isClient ? clientFitment.refetch() : latestResume.error ? latestResume.refetch() : latestResumeInput.refetch()); }}
+            message={showPipelineWhileMatchUnavailable
+              ? `Could not load resume matching. ${mapSupabaseError(resumeMatchError)}`
+              : mapSupabaseError(resumeMatchError)}
+            onRetry={() => {
+              void (isClient ? clientFitment.refetch() : latestResume.error || resumeRejected
+                ? latestResume.refetch() : latestResumeInput.refetch());
+            }}
           />
           {submission && !isClient && (
             <Link className="text-sm underline" to={`/${isVendor ? 'vendor' : role}/candidates/${submission.candidate_id}`}>
@@ -1286,7 +1294,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
             </Link>
           )}
         </div>
-      ) : isLoading || !submission || !valRecord || resumeMatchLoading || !resumeScoreIsCurrent ? (
+      ) : isLoading || !submission || !valRecord || !validationReady ? (
         <div className="space-y-4">
           <Skeleton className="h-20 w-full" />
           <Skeleton className="h-32 w-full" />
@@ -2802,9 +2810,17 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
             </div>
           )}
 
-          {/* TAB 5: EXISTING PIPELINE, INTERVIEWS, QUALITY & STAGE HISTORY */}
-          {activeTab === 'pipeline_history' && (
-            <div className="space-y-6">
+        </div>
+      )}
+
+      {submission && (showPipelineWhileMatchUnavailable || (validationReady && activeTab === 'pipeline_history')) && (
+            <div className="mt-5 space-y-6">
+              {showPipelineWhileMatchUnavailable && (
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">Pipeline &amp; History</h3>
+                  <StageBadge stage={submission.stage} />
+                </div>
+              )}
               {/* Attribution & Contract Contact Policy Details */}
               {!isCandidate && !isClient && (
                 <div className="space-y-1.5 text-[13px] leading-[20px] pb-4 border-b border-[var(--border)]">
@@ -2940,7 +2956,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {allowedTransitions.map((nextStage) => {
+                  {!showPipelineWhileMatchUnavailable && allowedTransitions.map((nextStage) => {
                     const label =
                       nextStage === 'client_review'
                         ? 'Share with client'
@@ -3128,7 +3144,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
               )}
 
               {/* Validation Gate Audit Trail */}
-              {!isClient && <div className="space-y-2.5 pb-4 border-b border-[var(--border)]">
+              {!isClient && valRecord?.submissionId === submission.id && <div className="space-y-2.5 pb-4 border-b border-[var(--border)]">
                 <h3 className="text-[12px] leading-[16px] font-medium text-[var(--text-secondary)]">
                   Recruiter Validation Gate Audit Trail ({valRecord.decisionHistory.length})
                 </h3>
@@ -3214,13 +3230,11 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                 )}
               </div>
             </div>
-          )}
-        </div>
       )}
 
       {/* Decision Gate Confirmation & Override Modal */}
       <Dialog
-        open={Boolean(pendingDecisionStage)}
+        open={validationReady && Boolean(pendingDecisionStage)}
         onClose={() => setPendingDecisionStage(null)}
         title={
           pendingDecisionStage
@@ -3258,7 +3272,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
 
       {/* Confirmation Dialog for Stage Transition */}
       <Dialog
-        open={Boolean(targetStage)}
+        open={validationReady && Boolean(targetStage)}
         onClose={() => setTargetStage(null)}
         title={
           targetStage === 'client_review'
