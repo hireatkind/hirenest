@@ -57,7 +57,7 @@ export function matchesPipelineQuickFilter(
     case 'all':
       return true;
     case 'active':
-      return req.status === 'open' || req.status === 'draft' || req.status === 'pending_approval';
+      return req.status === 'open';
     case 'hold':
       return req.status === 'on_hold';
     case 'remote':
@@ -216,13 +216,6 @@ export const RequirementsPipelineGrid: React.FC<{
             const share = shares.find((s) => s.requirement_id === req.id);
             const shortId = req.id.replace(/-/g, '').slice(0, 8).toUpperCase();
 
-            const statusBadge =
-              req.status === 'on_hold'
-                ? { label: '• HOLD', tone: 'amber' as const }
-                : req.status === 'closed' || req.status === 'filled'
-                  ? { label: '• CLOSED', tone: 'danger' as const }
-                  : { label: '• ACTIVE', tone: 'emerald' as const };
-
             const isDistributed = req.status === 'open' || Boolean(share);
 
             const expText =
@@ -287,9 +280,8 @@ export const RequirementsPipelineGrid: React.FC<{
                     </div>
                   </div>
 
-                  {/* Top-Right Status & Distribution Pills */}
+                  {/* Distribution status */}
                   <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-                    <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>
                     <span
                       className={`inline-flex items-center rounded-[6px] border px-2 py-0.5 font-mono text-[10px] leading-[14px] font-semibold uppercase tracking-[0.03em] ${
                         isDistributed
