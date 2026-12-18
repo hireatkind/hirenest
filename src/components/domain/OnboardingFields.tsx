@@ -12,11 +12,13 @@ export function OnboardingFields({
   onChange,
   kind,
   employmentOnly = false,
+  requireCompensation = false,
 }: {
   value: OnboardingDetails;
   onChange: (value: OnboardingDetails) => void;
   kind: RegistrationKind;
   employmentOnly?: boolean;
+  requireCompensation?: boolean;
 }) {
   const set = (key: keyof OnboardingDetails, next: string | string[]) =>
     onChange({ ...value, [key]: next });
@@ -24,11 +26,13 @@ export function OnboardingFields({
     key: keyof OnboardingDetails,
     label: string,
     type = "text",
+    required = false,
   ) => (
     <Input
       key={key}
       label={label}
       type={type}
+      required={required}
       value={String(value[key] ?? "")}
       onChange={(e) => set(key, e.target.value)}
       {...(type === "number" ? { min: 0, step: "0.01" } : {})}
@@ -100,19 +104,22 @@ export function OnboardingFields({
               label="Currency (e.g. INR, USD)"
               value={value.currency}
               maxLength={3}
+              required={requireCompensation}
               onChange={(e) => set("currency", e.target.value.toUpperCase())}
             />
             {value.employment_type === "FTE" ? (
               <>
                 {input(
                   "current_ctc",
-                  "Current annual CTC (optional)",
+                  requireCompensation ? "Current annual CTC (required)" : "Current annual CTC (optional)",
                   "number",
+                  requireCompensation,
                 )}
                 {input(
                   "expected_ctc",
-                  "Expected annual CTC (optional)",
+                  requireCompensation ? "Expected annual CTC (required)" : "Expected annual CTC (optional)",
                   "number",
+                  requireCompensation,
                 )}
                 {(requiresExpectedCtcReason(value) || Boolean(value.expected_ctc_reason)) && (
                   <div className="space-y-1 sm:col-span-2">
@@ -143,13 +150,15 @@ export function OnboardingFields({
               <>
                 {input(
                   "current_rate",
-                  "Current contract rate (optional)",
+                  requireCompensation ? "Current contract rate (required)" : "Current contract rate (optional)",
                   "number",
+                  requireCompensation,
                 )}
                 {input(
                   "expected_rate",
-                  "Expected contract rate (optional)",
+                  requireCompensation ? "Expected contract rate (required)" : "Expected contract rate (optional)",
                   "number",
+                  requireCompensation,
                 )}
                 <Select
                   label="Rate per"
@@ -170,8 +179,9 @@ export function OnboardingFields({
             {input("joining_availability", "How soon can you join?")}
           </div>
           <p className="text-[12px] text-[var(--text-secondary)]">
-            Leave current company and current salary/rate blank if you are a
-            fresher or they do not apply.
+            {requireCompensation
+              ? 'Enter 0 for current pay if the candidate has no current CTC or contract rate.'
+              : 'Leave current company and current salary/rate blank if you are a fresher or they do not apply.'}
           </p>
         </>
       ) : (

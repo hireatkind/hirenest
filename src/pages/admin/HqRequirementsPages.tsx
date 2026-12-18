@@ -1,5 +1,6 @@
 import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { LocalCandidatesNotice } from '../../components/domain/LocalCandidatesNotice';
+import { CandidateMatchLocations } from '../../components/domain/CandidateMatchLocations';
 import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { usePersistedState } from '../../lib/usePersistedState';
@@ -2228,6 +2229,7 @@ export const HqRequirementDetailPage: React.FC = () => {
 
                           {/* Matched & Unproven Skill Chips + Experience Note + Override Line */}
                           <div className="pl-9 space-y-1.5">
+                            <CandidateMatchLocations candidate={cand} />
                             <div className="flex flex-wrap items-center gap-1.5">
                               {(m.matched_skills || []).map((sk) => (
                                 <span

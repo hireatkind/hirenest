@@ -199,6 +199,7 @@ export interface Candidate {
   full_name: string;
   current_title: string | null;
   location: string | null;
+  preferred_location?: string | null;
   total_experience_years: number | null;
   skills: string[];
   summary: string | null;

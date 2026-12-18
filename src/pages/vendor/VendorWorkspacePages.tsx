@@ -118,6 +118,7 @@ import {
 } from '../../lib/offerOnboarding';
 import { parseRequirementMeta } from '../../lib/enterpriseLifecycle';
 import { LocalCandidatesNotice } from '../../components/domain/LocalCandidatesNotice';
+import { CandidateMatchLocations } from '../../components/domain/CandidateMatchLocations';
 import { getRequirementBgvChecks, formatBgvSummary } from '../../lib/bgv';
 import { computeFineTunedCandidateMatch } from '../../lib/matchingEngine';
 import { useToast } from '../../components/ui/Toast';
@@ -1263,6 +1264,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
                         </div>
                       </div>
 
+                      <div className="pl-9"><CandidateMatchLocations candidate={m.candidates} /></div>
                       <div className="pl-9 flex flex-wrap gap-1.5">
                         {(m.matched_skills || []).map((sk) => (
                           <span
@@ -3523,7 +3525,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
                       <strong className="text-[var(--text-primary)]">{activeCandidate.full_name}</strong>
                       {activeCandidate.current_title && ` · ${activeCandidate.current_title}`}
                       {` · ${activeCandidate.total_experience_years ?? 0} yrs exp`}
-                      {activeCandidate.location && ` · ${activeCandidate.location}`}
+                      <CandidateMatchLocations candidate={activeCandidate} />
                     </div>
                     <div className="flex items-center gap-2">
                       <Button
@@ -3733,6 +3735,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
                             </span>
                           </div>
 
+                          <CandidateMatchLocations candidate={m.candidates} />
                           <div className="flex flex-wrap gap-1.5">
                             {(m.matched_skills || []).map((sk) => (
                               <span

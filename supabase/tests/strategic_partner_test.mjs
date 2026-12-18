@@ -72,6 +72,33 @@ const create = async (name, email, phone) => (await q(
 const submit = async (requirement, candidate) =>
   (await q('select public.submit_candidate($1,$2) as submission', [requirement,candidate]))[0].submission;
 
+const importCandidate = async (candidate, employment) => (await q(
+  'select public.create_candidate_for_bulk($1,$2) as result', [candidate, employment],
+))[0].result;
+const newCandidate = {
+  p_full_name: 'Candidate with locations', p_current_title: 'Data engineer',
+  p_email: 'candidate-with-locations@test.example', p_phone: '9900000106',
+  p_location: 'Pune', p_preferred_location: ' Bengaluru ',
+};
+const fteCompensation = { employment_type: 'FTE', currency: 'INR', current_ctc: '0', expected_ctc: '500000' };
+await as(vendor, async () => {
+  await assert.rejects(importCandidate({ ...newCandidate, p_location: '' }, fteCompensation), /Current location/);
+  await assert.rejects(importCandidate({ ...newCandidate, p_preferred_location: ' ' }, fteCompensation), /Preferred location/);
+  await assert.rejects(importCandidate(newCandidate, { ...fteCompensation, expected_ctc: null }), /compensation are required/);
+  await assert.rejects(importCandidate(newCandidate, {
+    employment_type: 'C2C', currency: 'INR', rate_period: 'month', current_rate: '40000',
+  }), /compensation are required/);
+  const imported = await importCandidate(newCandidate, fteCompensation);
+  assert.equal(imported.status, 'created');
+  assert.equal(imported.employment_saved, true);
+  assert.deepEqual(await q('select location, preferred_location from candidates where id=$1', [imported.candidate_id]), [
+    { location: 'Pune', preferred_location: 'Bengaluru' },
+  ]);
+  assert.deepEqual(await q('select current_ctc::int, expected_ctc::int from candidate_employment where candidate_id=$1', [imported.candidate_id]), [
+    { current_ctc: 0, expected_ctc: 500000 },
+  ]);
+});
+
 await as(clientOnly, async () => {
   await assert.rejects(switchTo('vendor_admin'), /not approved/);
   await assert.rejects(q('select public.admin_set_strategic_partner($1,true)', [partnerOrg]), /admin access required/);

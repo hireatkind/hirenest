@@ -12,11 +12,30 @@ await build({stdin:{contents:`
  import {renderToStaticMarkup} from 'react-dom/server';
  import {OnboardingFields} from './src/components/domain/OnboardingFields';
  import {CandidateEmploymentSummary} from './src/components/domain/CandidateEmploymentSummary';
- export const fields = value => renderToStaticMarkup(React.createElement(OnboardingFields,{value,onChange:()=>{},kind:'candidate',employmentOnly:true}));
+ import {CandidateMatchLocations} from './src/components/domain/CandidateMatchLocations';
+ export const fields = (value, requireCompensation = false) => renderToStaticMarkup(React.createElement(OnboardingFields,{value,onChange:()=>{},kind:'candidate',employmentOnly:true,requireCompensation}));
+ export const locations = candidate => renderToStaticMarkup(React.createElement(CandidateMatchLocations,{candidate}));
  export const summary = value => renderToStaticMarkup(React.createElement(CandidateEmploymentSummary,{candidate:{candidate_employment:value}}));
-`,resolveDir:process.cwd(),loader:'tsx'},outfile:output,bundle:true,platform:'node',format:'esm',packages:'external'});
-const {emptyOnboarding,candidateEmploymentPayload,validateCandidateEmployment,fields,summary}=await import(pathToFileURL(output));
+`,resolveDir:process.cwd(),loader:'tsx'},outfile:output,bundle:true,platform:'node',format:'esm',packages:'external',jsx:'automatic'});
+const {emptyOnboarding,candidateEmploymentPayload,validateCandidateEmployment,fields,summary,locations}=await import(pathToFileURL(output));
 await unlink(output);
+test('new candidates require model-specific compensation and can enter zero current pay',()=>{
+ const fte={...emptyOnboarding,current_ctc:'0',expected_ctc:'500000'};
+ assert.doesNotThrow(()=>validateCandidateEmployment(fte,true));
+ assert.throws(()=>validateCandidateEmployment({...fte,current_ctc:' '},true),/current and expected annual CTC/);
+ assert.match(fields(fte,true),/Expected annual CTC \(required\)/);
+ const contract={...emptyOnboarding,employment_type:'C2H',current_rate:'0',expected_rate:'5000'};
+ assert.doesNotThrow(()=>validateCandidateEmployment(contract,true));
+ assert.throws(()=>validateCandidateEmployment({...contract,expected_rate:''},true),/current and expected contract rates/);
+ assert.throws(()=>validateCandidateEmployment({...contract,rate_period:''},true),/contract rate period/);
+ assert.match(fields(contract,true),/Expected contract rate \(required\)/);
+});
+test('match rows show current and preferred locations without inventing missing values',()=>{
+ const html=locations({location:'Hyderabad',preferred_location:'Bengaluru'});
+ assert.match(html,/Currently based in Hyderabad/);
+ assert.match(html,/Preferred location.*Bengaluru/);
+ assert.match(locations({location:null}),/Current location unavailable/);
+});
 test('FTE upload form provides editable salary and all notice choices; serving notice exposes LWD',()=>{
  const html=fields({...emptyOnboarding,notice_period:'serving'});
  for(const text of ['FTE','C2C','C2H','Current annual CTC','Expected annual CTC','Immediate Joiner','15–30 Days','30 Days+','Serving Notice Period','Last working day'])assert.ok(html.includes(text),text);

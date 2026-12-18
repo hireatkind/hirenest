@@ -145,10 +145,24 @@ export function candidateEmploymentPayload(value: OnboardingDetails) {
   return payload;
 }
 
-export function validateCandidateEmployment(d: OnboardingDetails) {
+export function validateCandidateEmployment(d: OnboardingDetails, requireCompensation = false) {
   if (!['FTE', 'C2C', 'C2H'].includes(d.employment_type)) throw new Error('Choose FTE, C2C or C2H.');
-  for (const key of (d.employment_type === 'FTE' ? ['current_ctc','expected_ctc'] : ['current_rate','expected_rate']) as Array<'current_ctc'|'expected_ctc'|'current_rate'|'expected_rate'>) {
-    if (d[key] && (!Number.isFinite(Number(d[key])) || Number(d[key]) < 0)) throw new Error('Salary and rates must be non-negative numbers.');
+  const isFte = d.employment_type === 'FTE';
+  const amounts = isFte ? [d.current_ctc, d.expected_ctc] : [d.current_rate, d.expected_rate];
+  if (requireCompensation && amounts.some((amount) => !amount.trim())) {
+    throw new Error(isFte ? 'Enter current and expected annual CTC.' : 'Enter current and expected contract rates.');
+  }
+  if (requireCompensation && !/^[A-Z]{3}$/.test(d.currency.trim())) {
+    throw new Error('Enter a three-letter currency code.');
+  }
+  if (requireCompensation && !isFte && !['hour', 'day', 'month', 'year'].includes(d.rate_period)) {
+    throw new Error('Choose the contract rate period.');
+  }
+  for (const amount of amounts) {
+    if (amount.trim() && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) throw new Error('Salary and rates must be non-negative numbers.');
+    if (requireCompensation && !/^\d+(\.\d{1,2})?$/.test(amount.trim())) {
+      throw new Error('Enter compensation with up to two decimal places.');
+    }
   }
   if (d.employment_type === 'FTE' && d.notice_period === 'serving' && !d.last_working_day) throw new Error('Enter the last working day when serving notice.');
   if (requiresExpectedCtcReason(d) && !d.expected_ctc_reason?.trim()) {

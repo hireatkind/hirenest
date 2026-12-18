@@ -39,7 +39,8 @@ const candidateSchema = z.object({
   phone: z.string().min(6, 'Phone number is required').or(z.literal('')),
   linkedin_url: z.string().optional(),
   current_title: z.string().min(2, 'Current title is required'),
-  location: z.string().min(2, 'Location is required'),
+  location: z.string().trim().min(2, 'Current location is required'),
+  preferred_location: z.string().trim().min(2, 'Preferred location is required'),
   total_experience_years: z.preprocess(
     (value) => value === '' ? null : value,
     z.coerce.number().min(0, 'Experience must be >= 0').nullable(),
@@ -60,6 +61,7 @@ interface BulkCandidateItem {
   phone: string;
   linkedin_url: string;
   location: string;
+  preferred_location: string;
   total_experience_years: number | null;
   skills: string[];
   summary: string;
@@ -75,9 +77,11 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 function validateBulkItem(item: BulkCandidateItem): Record<string, string> {
   const errors: Record<string, string> = {};
-  try { validateCandidateEmployment(item.employment); } catch (error) { errors.employment = error instanceof Error ? error.message : String(error); }
+  try { validateCandidateEmployment(item.employment, true); } catch (error) { errors.employment = error instanceof Error ? error.message : String(error); }
   if (!item.resumeHash) errors.file = 'Could not read the file. Remove it and upload a fresh copy.';
   if (!item.full_name.trim()) errors.full_name = 'Name is required';
+  if (item.location.trim().length < 2) errors.location = 'Current location is required';
+  if (item.preferred_location.trim().length < 2) errors.preferred_location = 'Preferred location is required';
   if (item.email && !EMAIL_RE.test(item.email.trim()))
     errors.email = item.email.includes(' ')
       ? 'Email contains a space — remove it'
@@ -159,6 +163,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
     linkedin_url: '',
     current_title: '',
     location: '',
+    preferred_location: '',
     total_experience_years: null,
     summary: '',
   };
@@ -166,6 +171,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
     register,
     handleSubmit,
     reset,
+    getValues,
     formState: { errors },
   } = useForm<CandidateFormValues>({
     resolver: zodResolver(candidateSchema) as never,
@@ -224,7 +230,8 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
         phone: contactPolicy.hideAndOmitContactFieldsByDefault ? '' : parsed.phone,
         linkedin_url: parsed.linkedin_url,
         current_title: parsed.current_title,
-        location: parsed.location,
+        location: parsed.location || getValues('location'),
+        preferred_location: getValues('preferred_location'),
         total_experience_years: parsed.total_experience_years,
         summary: parsed.summary,
       });
@@ -280,6 +287,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
       phone: '',
       linkedin_url: '',
       location: '',
+      preferred_location: '',
       total_experience_years: null,
       skills: [],
       summary: '',
@@ -380,6 +388,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
           p_linkedin_url: item.linkedin_url.trim() || null,
           p_current_title: item.current_title.trim() || null,
           p_location: item.location.trim() || null,
+          p_preferred_location: item.preferred_location.trim(),
           p_total_experience_years: item.total_experience_years,
           p_skills: item.skills,
           p_summary: item.summary.trim() || null,
@@ -523,7 +532,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
       const effectiveEmail = omitContact ? null : values.email.trim() || null;
       const effectivePhone = omitContact ? null : values.phone.trim() || null;
 
-      validateCandidateEmployment(employment);
+      validateCandidateEmployment(employment, true);
       // Commit the profile before computing matches, as with bulk uploads.
       const result = await createBulkCandidateRpc({
         p_employment: candidateEmploymentPayload(employment),
@@ -533,6 +542,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
         p_linkedin_url: values.linkedin_url || null,
         p_current_title: values.current_title,
         p_location: values.location,
+        p_preferred_location: values.preferred_location,
         p_total_experience_years: values.total_experience_years,
         p_skills: skills,
         p_summary: values.summary || null,
@@ -766,7 +776,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
               setEmployment(next);
               setEngagementType(next.employment_type === 'C2C' ? 'contract' : next.employment_type === 'C2H' ? 'contract_to_hire' : 'full_time');
               setContactError(null);
-            }} kind="candidate" employmentOnly />
+            }} kind="candidate" employmentOnly requireCompensation />
             <p className="text-[12px] text-[var(--text-secondary)]">{contactPolicy.policyExplanation}</p>
 
             {contactError && (
@@ -808,10 +818,18 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
-                label="Location"
+                label="Current location"
                 placeholder="e.g. Hyderabad, India"
                 {...register('location')}
                 error={errors.location?.message}
+                required
+              />
+              <Input
+                label="Preferred location"
+                placeholder="e.g. Bengaluru or Remote"
+                {...register('preferred_location')}
+                error={errors.preferred_location?.message}
+                required
               />
               <Input
                 label="Total experience (years)"
@@ -1079,11 +1097,18 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
                           }
                         />
                         <Input
-                          label="Location"
+                          label="Current location"
                           value={item.location}
+                          error={item.fieldErrors?.location}
                           onChange={(e) =>
                             updateBulkItemField(item.id, 'location', e.target.value)
                           }
+                        />
+                        <Input
+                          label="Preferred location"
+                          value={item.preferred_location}
+                          error={item.fieldErrors?.preferred_location}
+                          onChange={(e) => updateBulkItemField(item.id, 'preferred_location', e.target.value)}
                         />
                         <Input
                           label="Exp (yrs)"
@@ -1100,7 +1125,7 @@ const CandidateFormDialog: React.FC<CandidateFormModalProps> = ({
                         />
                       </div>
 
-                      <fieldset disabled={item.status === 'created' || item.status === 'creating' || item.status === 'duplicate'}><OnboardingFields value={item.employment} onChange={(next) => updateBulkItemField(item.id, 'employment', next)} kind="candidate" employmentOnly /></fieldset>
+                      <fieldset disabled={item.status === 'created' || item.status === 'creating' || item.status === 'duplicate'}><OnboardingFields value={item.employment} onChange={(next) => updateBulkItemField(item.id, 'employment', next)} kind="candidate" employmentOnly requireCompensation /></fieldset>
                       {item.employment.employment_type !== 'FTE' ? (
                         <div className="grid grid-cols-1 gap-2">
                           <Input
