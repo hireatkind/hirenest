@@ -265,12 +265,14 @@ const ALLOWED_STAGE_GRAPH: Record<SubmissionStage, SubmissionStage[]> = {
 
 export function getAllowedTransitions(
   currentStage: SubmissionStage,
-  role: AppRole
+  role: AppRole,
+  validationReady = true,
 ): SubmissionStage[] {
   const nextStages = ALLOWED_STAGE_GRAPH[currentStage] || [];
   if (role === 'admin' || role === 'recruiter') {
-    return nextStages;
+    return validationReady ? nextStages : nextStages.filter((stage) => stage !== 'client_review');
   }
+  if (!validationReady) return [];
   if (role === 'client_manager' || role === 'client_member') {
     if (currentStage === 'client_review') {
       return nextStages.filter((s) => s === 'interviewing' || s === 'rejected');

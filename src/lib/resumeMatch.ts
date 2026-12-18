@@ -31,7 +31,24 @@ export function createResumeMatchInput(
   };
 }
 
-export type ResumeMatchInput = ReturnType<typeof createResumeMatchInput>;
+export type ResumeMatchInput = ReturnType<typeof createResumeMatchInput> & {
+  usesSavedExtractionOnly?: boolean;
+};
+
+export async function withSavedResumeExtraction(
+  document: ResumeMatchDocument,
+  readResume: () => Promise<ResumeMatchInput>,
+): Promise<ResumeMatchInput> {
+  try {
+    return await readResume();
+  } catch (error) {
+    if (!hasResumeExtraction(document.parsed_claims)) throw error;
+    return {
+      ...createResumeMatchInput(document, document.parsed_claims, ''),
+      usesSavedExtractionOnly: true,
+    };
+  }
+}
 
 export function candidateForResumeMatch(candidate: Candidate, resume: ResumeMatchInput): Candidate {
   return {

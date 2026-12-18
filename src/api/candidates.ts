@@ -1,5 +1,6 @@
+import { queryOptions } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { createResumeMatchInput, hasResumeExtraction } from '../lib/resumeMatch';
+import { createResumeMatchInput, hasResumeExtraction, withSavedResumeExtraction } from '../lib/resumeMatch';
 import { buildSafeResumeStoragePath } from '../lib/hash';
 import { extractStructuredFieldsFromText, parseResumeFile } from '../lib/resumeParser';
 import {
@@ -380,13 +381,13 @@ export function resumeMatchInputQueryOptions(
   document: Awaited<ReturnType<typeof fetchLatestCandidateResume>> | undefined,
   viewerId: string | undefined,
 ) {
-  return {
+  return queryOptions({
     queryKey: ['resume_matching_input', viewerId, document?.id, document?.sha256, document?.review_status],
     queryFn: () => readCandidateResumeForMatch(document!),
     enabled: Boolean(document && document.review_status !== 'rejected'),
-    staleTime: Infinity,
-    retry: false as const,
-  };
+    staleTime: (query) => query.state.data?.usesSavedExtractionOnly ? 60_000 : Infinity,
+    retry: false,
+  });
 }
 
 export async function readCandidateResumeForMatch(
@@ -395,17 +396,22 @@ export async function readCandidateResumeForMatch(
   if (document.review_status === 'rejected') {
     throw new Error(`Resume v${document.version_number} was rejected. Upload a new revision to run matching.`);
   }
-  const file = new File([await downloadResumeFile(document.storage_path)], document.file_name);
-  const { readResumeText } = await import('../lib/resumeText');
-  const text = await readResumeText(new Uint8Array(await file.arrayBuffer())).catch(() => '');
-  const saved = document.parsed_claims;
-  const parsed = hasResumeExtraction(saved) ? saved : text.trim()
-    ? { ...extractStructuredFieldsFromText(text, file.name) }
-    : { ...await parseResumeFile(file, AbortSignal.timeout(15_000)) };
-  if (parsed.parseSource !== 'document_text' && parsed.parseSource !== 'ai_and_document') {
-    throw new Error(`Could not read resume v${document.version_number}. Upload a text-based PDF or Word file.`);
-  }
-  return createResumeMatchInput(document, parsed, text);
+  return withSavedResumeExtraction(document, async () => {
+    const file = new File([await downloadResumeFile(document.storage_path)], document.file_name);
+    const { readResumeText } = await import('../lib/resumeText');
+    const text = await readResumeText(new Uint8Array(await file.arrayBuffer())).catch(() => '');
+    const saved = document.parsed_claims;
+    if (!text.trim() && hasResumeExtraction(saved)) {
+      return { ...createResumeMatchInput(document, saved, ''), usesSavedExtractionOnly: true };
+    }
+    const parsed = hasResumeExtraction(saved) ? saved : text.trim()
+      ? { ...extractStructuredFieldsFromText(text, file.name) }
+      : { ...await parseResumeFile(file, AbortSignal.timeout(15_000)) };
+    if (parsed.parseSource !== 'document_text' && parsed.parseSource !== 'ai_and_document') {
+      throw new Error(`Could not read resume v${document.version_number}. Upload a text-based PDF or Word file.`);
+    }
+    return createResumeMatchInput(document, parsed, text);
+  });
 }
 
 export async function fetchCandidateMatchHistory(candidateId: string, requirementId: string) {

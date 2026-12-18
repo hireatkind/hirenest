@@ -1,6 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildSubmissionValidationRecord, clarificationRequestInstructions, isCurrentSubmissionMatch } from '../src/lib/recruiterValidation.ts';
+import { getAllowedTransitions } from '../src/api/submissions.ts';
+import { withSavedResumeExtraction } from '../src/lib/resumeMatch.ts';
+
+test('resume storage failure falls back to evidence from the same uploaded version', async () => {
+  const document = {
+    version_number: 3, sha256: '3'.repeat(64), storage_path: 'candidate/v3.pdf',
+    parsed_claims: { parseSource: 'ai_and_document', skills: ['Java'], current_title: 'Engineer' },
+  };
+  const failedDownload = async () => { throw new Error('Download timed out'); };
+  const match = await withSavedResumeExtraction(document, failedDownload);
+  assert.equal(match.version, 3);
+  assert.equal(match.hash, document.sha256);
+  assert.deepEqual(match.skills, ['Java']);
+  assert.equal(match.usesSavedExtractionOnly, true);
+  await assert.rejects(withSavedResumeExtraction({ ...document, parsed_claims: {} }, failedDownload), /Download timed out/);
+});
+
+test('HQ can update pipeline status while resume matching is unavailable', () => {
+  for (const role of ['admin', 'recruiter']) {
+    assert.deepEqual(getAllowedTransitions('recruiter_review', role, false), ['rejected', 'withdrawn']);
+    assert.deepEqual(getAllowedTransitions('recruiter_review', role, true), ['client_review', 'rejected', 'withdrawn']);
+    assert.deepEqual(getAllowedTransitions('client_review', role, false), ['interviewing', 'rejected', 'withdrawn']);
+  }
+  assert.deepEqual(getAllowedTransitions('recruiter_review', 'vendor_admin', false), []);
+});
 
 test('latest resume replaces older evidence, gaps, cached score and version', () => {
   const submission = {

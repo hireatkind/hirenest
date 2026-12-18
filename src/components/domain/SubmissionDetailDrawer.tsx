@@ -274,7 +274,6 @@ export const SubmissionDetailDrawer: React.FC<{
     ? latestResume.error || latestResumeInput.error ||
       (resumeRejected ? `Resume v${latestResume.data?.version_number} was rejected. Upload a new revision to run matching.` : null)
     : isClient ? clientFitment.error : null;
-  const showPipelineWhileMatchUnavailable = isHq && Boolean(resumeMatchError);
   const clientVersionLabel = approvedFitment?.resumeVersion ? `v${approvedFitment.resumeVersion}` : 'Shared profile';
   const resumeScoreIsCurrent = approvedFitment
     ? valRecord?.matchSummary.resumeVersion === clientVersionLabel
@@ -284,6 +283,11 @@ export const SubmissionDetailDrawer: React.FC<{
       );
   const validationReady = Boolean(submission && valRecord?.submissionId === submission.id &&
     !resumeMatchLoading && !resumeMatchError && resumeScoreIsCurrent);
+  const showPipelineWhileMatchUnavailable = isHq && !validationReady;
+  const allowedTransitions = submission
+    ? getAllowedTransitions(submission.stage, role, validationReady)
+    : [];
+  const canConfirmTransition = targetStage !== null && allowedTransitions.includes(targetStage);
 
   useEffect(() => {
     if (!canMatchNewest || !submission?.candidate_id) return;
@@ -1037,22 +1041,17 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
   };
 
   const handleFinalSubmitToClient = async () => {
-    if (!valRecord || !submission) return;
+    if (!valRecord || !submission || !validationReady) return;
     if (
       valRecord.validationStage !== 'approved_for_submission' &&
       valRecord.validationStage !== 'submitted_to_client'
     ) {
-      if (isHq) {
-        valRecord.validationStage = 'approved_for_submission';
-      } else {
-        toast({
-          title: 'Recruiter approval required first',
-          description:
-            'A candidate must be explicitly Approved for Submission by an authorised recruiter before client submission.',
-          tone: 'error',
-        });
-        return;
-      }
+      toast({
+        title: 'Recruiter approval required first',
+        description: 'Approve the candidate in the Decision Gate before sharing with the client.',
+        tone: 'error',
+      });
+      return;
     }
     if (!submission.is_valid) {
       toast({
@@ -1065,18 +1064,14 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
 
     setSavingVal(true);
     try {
-      if (
-        submission.stage === 'withdrawn' ||
-        submission.stage === 'rejected' ||
-        submission.stage === 'applied' ||
-        submission.stage === 'recruiter_review'
-      ) {
-        await approveSubmissionRpc(submission.id).catch(() => {});
+      if (!submission.shared_with_client_at) {
+        await approveSubmissionRpc(submission.id);
         await transitionSubmissionRpc({
           p_submission_id: submission.id,
           p_to: 'client_review',
           p_reason: `Approved & submitted to client with validated evidence package (${valRecord.matchSummary.jdMatchPercentage}% JD match, ${valRecord.matchSummary.resumeVersion})`,
-        }).catch(() => undefined);
+        });
+        refreshAll();
       }
 
       const nowIso = new Date().toISOString();
@@ -1124,7 +1119,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
   };
 
   const handleConfirmTransition = async () => {
-    if (!submission || !targetStage || !validationReady) return;
+    if (!submission || !targetStage || !canConfirmTransition) return;
     if (
       targetStage === 'client_review' &&
       valRecord &&
@@ -1155,14 +1150,14 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
     setTransitionLoading(true);
     try {
       if (targetStage === 'client_review') {
-        await approveSubmissionRpc(submission.id).catch(() => {});
+        await approveSubmissionRpc(submission.id);
       }
       await transitionSubmissionRpc({
         p_submission_id: submission.id,
         p_to: targetStage,
         p_reason: transitionReason.trim() || null,
       });
-      if (valRecord && (targetStage === 'rejected' || targetStage === 'withdrawn')) {
+      if (validationReady && valRecord && (targetStage === 'rejected' || targetStage === 'withdrawn')) {
         const nextVal: SubmissionValidationRecord = {
           ...valRecord,
           validationStage: targetStage,
@@ -1240,10 +1235,6 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
     }
   };
 
-  const allowedTransitions = submission
-    ? getAllowedTransitions(submission.stage, role)
-    : [];
-
   const avgRecruiterScore =
     valRecord && valRecord.validationInterview.ratings.overallRecommendationRating > 0
       ? (
@@ -1281,7 +1272,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
         <div className="space-y-3">
           <ErrorState
             message={showPipelineWhileMatchUnavailable
-              ? `Could not load resume matching. ${mapSupabaseError(resumeMatchError)}`
+              ? `Resume matching is unavailable. ${mapSupabaseError(resumeMatchError)}`
               : mapSupabaseError(resumeMatchError)}
             onRetry={() => {
               void (isClient ? clientFitment.refetch() : latestResume.error || resumeRejected
@@ -2846,9 +2837,10 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                       originalSource={submission.candidates?.original_source}
                     />
                   </div>
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <span className="text-[var(--text-secondary)]">Engagement &amp; Contact Policy</span>
                     <Badge
+                      className="!whitespace-normal"
                       tone={
                         getContractContactPolicy(submission.requirements?.employment_type)
                           .isContractEngagement
@@ -2956,7 +2948,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {!showPipelineWhileMatchUnavailable && allowedTransitions.map((nextStage) => {
+                  {allowedTransitions.map((nextStage) => {
                     const label =
                       nextStage === 'client_review'
                         ? 'Share with client'
@@ -2987,6 +2979,11 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
                       </Button>
                     );
                   })}
+                  {showPipelineWhileMatchUnavailable && submission.stage === 'recruiter_review' && (
+                    <p className="self-center text-[12px] text-[var(--text-secondary)]">
+                      Resume review is required to share with the client.
+                    </p>
+                  )}
 
                   {(isHq || isClient) && (
                     <Button
@@ -3272,7 +3269,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
 
       {/* Confirmation Dialog for Stage Transition */}
       <Dialog
-        open={validationReady && Boolean(targetStage)}
+        open={canConfirmTransition}
         onClose={() => setTargetStage(null)}
         title={
           targetStage === 'client_review'

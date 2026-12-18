@@ -586,6 +586,7 @@ export function buildSubmissionValidationRecord(
     : 'Please confirm candidate availability, notice period, and project evidence for client submission.';
 
   const warnings: string[] = [];
+  if (resume?.usesSavedExtractionOnly) warnings.push(`Resume v${resume.version} is using saved parsed evidence while the full file is unavailable.`);
   if (resume && resume.years == null) warnings.push(`Total experience is unspecified in resume v${resume.version}.`);
   if (missingOrUnclear.length > 0) {
     warnings.push(
