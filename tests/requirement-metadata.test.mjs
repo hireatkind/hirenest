@@ -111,6 +111,8 @@ export * from ${JSON.stringify(path.join(root, "src/lib/enterpriseLifecycle.ts")
 export {getRequirementBgvChecks} from ${JSON.stringify(path.join(root, "src/lib/bgv.ts"))};
 import React from 'react'; import {renderToStaticMarkup} from 'react-dom/server';
 import {RequirementRibbon} from ${JSON.stringify(path.join(root, "src/components/domain/RequirementRibbon.tsx"))};
+import {LocalCandidatesNotice} from ${JSON.stringify(path.join(root, "src/components/domain/LocalCandidatesNotice.tsx"))};
+export const renderLocalCandidatesNotice = requirement => renderToStaticMarkup(React.createElement(LocalCandidatesNotice,{requirement}));
 export const renderRibbon = requirement => renderToStaticMarkup(React.createElement(RequirementRibbon,{requirement}));`,
     resolveDir: root,
   },
@@ -268,6 +270,7 @@ try {
       profileType: "both",
       hasBgv: true,
       bgvChecks: ["UAN Required", "Education Verification"],
+      localCandidatesOnly: true,
       unregisteredSource: "Agency",
       unregisteredSourceCode: "HN-SRC-1",
       unregisteredSourceContact: "Representative",
@@ -282,6 +285,18 @@ try {
       }),
     );
     assert.deepEqual(rebuilt.bgvChecks, original.bgvChecks);
+    assert.equal(rebuilt.localCandidatesOnly, true);
+    assert.equal(api.parseRequirementMeta("INR").localCandidatesOnly, false);
+    const notice = api.renderLocalCandidatesNotice({ currency, location: "Bengaluru" });
+    assert.match(notice, /Local candidates only/);
+    assert.match(notice, /Bengaluru/);
+    assert.match(notice, /client’s approval/);
+    assert.equal(api.renderLocalCandidatesNotice({ currency: "INR", location: "Bengaluru" }), "");
+    assert.equal(api.parseRequirementMeta(api.encodeRequirementMetaToCurrency({
+      isClientMapped: false,
+      ...api.extrasFromMeta(rebuilt),
+      localCandidatesOnly: false,
+    })).localCandidatesOnly, false);
     assert.equal(
       rebuilt.unregisteredSourceCode,
       original.unregisteredSourceCode,

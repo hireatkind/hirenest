@@ -185,6 +185,7 @@ export const RequirementFormModal: React.FC<{
   const [importantNotesInput, setImportantNotesInput] = useState<string>(
     initialMeta.notes || ''
   );
+  const [localCandidatesOnly, setLocalCandidatesOnly] = useState(initialMeta.localCandidatesOnly ?? false);
   const [joiningTimelineInput, setJoiningTimelineInput] = useState<string>(
     initialMeta.joiningTimeline || ''
   );
@@ -340,6 +341,7 @@ export const RequirementFormModal: React.FC<{
         : ''
     );
     setImportantNotesInput(parsed.notes || '');
+    setLocalCandidatesOnly(parsed.localCandidatesOnly ?? false);
     setJoiningTimelineInput(parsed.joiningTimeline || '');
     setContractDurationInput(parsed.contractDuration || '');
     setTravelRequirementInput(parsed.travelRequirement || '');
@@ -608,6 +610,7 @@ export const RequirementFormModal: React.FC<{
         bgvChecks: hasBgv ? bgvChecks : [],
         paymentTerms: financialNotesInput.trim() || null,
         notes: importantNotesInput.trim() || null,
+        localCandidatesOnly,
         joiningTimeline: joiningTimelineInput.trim() || null,
         contractDuration: contractDurationInput.trim() || null,
         travelRequirement: travelRequirementInput.trim() || null,
@@ -1638,6 +1641,21 @@ export const RequirementFormModal: React.FC<{
               }
             />
           </div>
+
+          <label className="flex items-start gap-2.5 text-[13px]">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={localCandidatesOnly}
+              onChange={(event) => setLocalCandidatesOnly(event.target.checked)}
+            />
+            <span>
+              <span className="block font-semibold">Local candidates only</span>
+              <span className="block text-[var(--text-secondary)]">
+                Show all vendors sourcing this requirement that candidates must currently be based in {location.trim() || 'the requirement location'}.
+              </span>
+            </span>
+          </label>
 
           <Textarea
             rows={2}

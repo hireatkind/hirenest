@@ -117,6 +117,7 @@ import {
   fetchAllOfferOnboardingRecordsApi,
 } from '../../lib/offerOnboarding';
 import { parseRequirementMeta } from '../../lib/enterpriseLifecycle';
+import { LocalCandidatesNotice } from '../../components/domain/LocalCandidatesNotice';
 import { getRequirementBgvChecks, formatBgvSummary } from '../../lib/bgv';
 import { computeFineTunedCandidateMatch } from '../../lib/matchingEngine';
 import { useToast } from '../../components/ui/Toast';
@@ -1167,6 +1168,9 @@ export const VendorRequirementDetailPage: React.FC = () => {
         }
       />
 
+      <div className="mb-5 empty:hidden">
+        <LocalCandidatesNotice requirement={req} />
+      </div>
       <div className="flex flex-col lg:flex-row gap-8 items-start">
         <div className="flex-1 min-w-0 w-full space-y-6">
           <Tabs
@@ -1522,6 +1526,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
       >
         {submitTarget && (
           <div className="space-y-4">
+            <LocalCandidatesNotice requirement={req} />
             <MatchEvidencePanel match={submitTarget} />
             <Textarea
               label="Submission notes"
@@ -1611,6 +1616,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-4">
+            <LocalCandidatesNotice requirement={req} />
             {manualCandLoading ? (
               <div className="text-[13px] text-[var(--text-secondary)] py-4 text-center">Loading your candidates…</div>
             ) : (
@@ -2492,6 +2498,7 @@ export const VendorCandidateDetailPage: React.FC = () => {
       >
         {submitTarget && (
           <div className="space-y-4">
+            <LocalCandidatesNotice requirement={submitTarget.requirements} />
             <MatchEvidencePanel match={submitTarget} />
             <Textarea
               label="Submission notes"
@@ -2708,6 +2715,7 @@ export const VendorCandidateDetailPage: React.FC = () => {
                 )}
               </>
             )}
+            <LocalCandidatesNotice requirement={manualSelectedReq} />
             {manualSelectedReq && manualPreview && (
               <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 space-y-2 text-[12px]">
                 <div className="flex items-center justify-between">
@@ -3821,6 +3829,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
       >
         {submitMatchTarget && (
           <div className="space-y-4">
+            <LocalCandidatesNotice requirement={submitMatchTarget.match.requirements} />
             <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-[12px] space-y-1">
               <div>
                 <strong>Candidate:</strong> {submitMatchTarget.match.candidates?.full_name || submitMatchTarget.match.candidate_id}
@@ -3879,6 +3888,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
         maxWidth="max-w-[560px]"
       >
         <div className="space-y-4">
+          <LocalCandidatesNotice requirement={activeReq} />
           <Select
             label="Select candidate"
             value={manualModalCandId}

@@ -42,6 +42,7 @@ export interface RequirementExtendedMeta {
   bgvChecks?: string[];
   paymentTerms?: string | null;
   notes?: string | null;
+  localCandidatesOnly?: boolean;
   joiningTimeline?: string | null;
   contractDuration?: string | null;
   travelRequirement?: string | null;
@@ -63,6 +64,7 @@ export interface RequirementExtras {
   bgvChecks?: string[];
   paymentTerms?: string | null;
   notes?: string | null;
+  localCandidatesOnly?: boolean;
   joiningTimeline?: string | null;
   contractDuration?: string | null;
   travelRequirement?: string | null;
@@ -84,6 +86,7 @@ export function extrasFromMeta(meta: RequirementExtendedMeta): RequirementExtras
     bgvChecks: meta.bgvChecks,
     paymentTerms: meta.paymentTerms ?? null,
     notes: meta.notes ?? null,
+    localCandidatesOnly: meta.localCandidatesOnly,
     joiningTimeline: meta.joiningTimeline ?? null,
     contractDuration: meta.contractDuration ?? null,
     travelRequirement: meta.travelRequirement ?? null,
@@ -524,6 +527,7 @@ export function encodeRequirementMetaToCurrency(params: {
   if (params.notes && params.notes.trim() !== '') {
     encoded += `|reqnotes=${encodeURIComponent(params.notes.trim())}`;
   }
+  if (params.localCandidatesOnly) encoded += '|localonly=1';
   if (params.joiningTimeline && params.joiningTimeline.trim() !== '') {
     encoded += `|join=${encodeURIComponent(params.joiningTimeline.trim())}`;
   }
@@ -590,6 +594,7 @@ export function parseRequirementMeta(
     if (cached) {
       return {
         ...cached,
+        localCandidatesOnly: cached.localCandidatesOnly ?? false,
         budgetMin: cached.budgetMin ?? vendorBudget ?? null,
         budgetMax: cached.budgetMax ?? vendorBudget ?? null,
         isDeleted: Boolean(delCached?.isDeleted || cached.isDeleted),
@@ -612,6 +617,7 @@ export function parseRequirementMeta(
       deletedAt: delCached?.deletedAt || null,
       deletedBy: delCached?.deletedBy || null,
       canonicalId: delCached?.canonicalId || null,
+      localCandidatesOnly: false,
     };
   }
 
@@ -797,6 +803,7 @@ export function parseRequirementMeta(
     bgvChecks,
     paymentTerms,
     notes,
+    localCandidatesOnly: kv.localonly === '1',
     joiningTimeline,
     contractDuration,
     travelRequirement,
