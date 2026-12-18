@@ -24,6 +24,7 @@ import { supabase } from '../../lib/supabase';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { mapSupabaseError } from '../../lib/errors';
 import { formatSlaHours } from '../../lib/format';
+import { parseRequirementMeta } from '../../lib/enterpriseLifecycle';
 import { Button, Dialog, Input } from '../../components/ui/kit';
 import { PublicNav, PUBLIC_FONT } from './PublicNav';
 
@@ -136,7 +137,9 @@ export const PublicJobPage: React.FC = () => {
 
   const whatsAppHref = useMemo(() => {
     if (!job) return '#';
-    const text = `${job.title} at ${job.client_org_name || 'HireNest'} - ${window.location.href}`;
+    const locality = parseRequirementMeta(job.currency).localCandidatesOnly
+      ? `\nOnly candidates currently based in ${job.location || 'the job location'} should apply.` : '';
+    const text = `${job.title} at ${job.client_org_name || 'HireNest'}${locality}\n${window.location.href}`;
     return `https://wa.me/?text=${encodeURIComponent(text)}`;
   }, [job]);
 
@@ -227,6 +230,11 @@ export const PublicJobPage: React.FC = () => {
                 <span className="inline-flex items-center gap-2"><Briefcase className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" />{empLabel}</span>
                 <span className="inline-flex items-center gap-2"><Users className="h-4 w-4 shrink-0 text-slate-300" aria-hidden="true" />{job.openings} {job.openings === 1 ? 'opening' : 'openings'}</span>
               </div>
+              {parseRequirementMeta(job.currency).localCandidatesOnly && (
+                <p className="mt-4 text-[14px] font-semibold text-amber-100">
+                  Only candidates currently based in {job.location || 'the job location'} should apply.
+                </p>
+              )}
             </div>
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto lg:justify-end">
               <button type="button" onClick={handleShare} aria-label="Share this job" className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md border border-slate-500 bg-[#0D1B2C]/60 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300 sm:flex-none">
@@ -392,7 +400,7 @@ type ApplyRole = 'candidate' | 'vendor' | 'freelancer';
 const ApplyModal: React.FC<{
   open: boolean;
   onClose: () => void;
-  job: { id: string; title: string } | undefined;
+  job: { id: string; title: string; currency: string; location: string | null } | undefined;
   session: unknown;
   profile: { role?: string } | null;
   refreshProfile: () => Promise<void>;
@@ -527,6 +535,11 @@ const ApplyModal: React.FC<{
 
   return (
     <Dialog open={open} onClose={onClose} title={title} maxWidth="max-w-[420px]">
+      {job && parseRequirementMeta(job.currency).localCandidatesOnly && ['role_select', 'choice', 'signin', 'signup'].includes(step) && (
+        <p className="mb-3 rounded-md bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning)]">
+          Only candidates currently based in {job.location || 'the job location'} should apply.
+        </p>
+      )}
       {step === 'applying' && (
         <div className="flex items-center justify-center py-8">
           <div

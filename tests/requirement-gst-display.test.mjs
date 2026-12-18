@@ -65,6 +65,8 @@ test('vendor shares include the selected locality rule and a plain candidate bud
  assert.doesNotMatch(message,/GST/);
  const publicMessage=buildSanitizedWhatsAppMessage({requirement:req,audienceType:'direct_candidate',shareUrl:'https://example.com'});
  assert.doesNotMatch(publicMessage,/GST/);
+ assert.match(publicMessage,/Local candidates only/);
+ assert.match(publicMessage,/Bangalore/);
  for (const [budgetTax,label] of [['inclusive','with GST'],['exclusive','without GST']]) {
   const selected={...req,currency:encodeRequirementMetaToCurrency({...parseRequirementMeta(req),budgetTax})};
   for (const audienceType of ['vendor','direct_candidate']) {

@@ -41,8 +41,8 @@ export interface PublicJobSummary {
   budget_label?: string;
 }
 
-// Budgets are optional so the board can still load if the budget lookup fails.
-async function withPublishedBudgets<T extends { id: string; budget_label?: string }>(jobs: T[]): Promise<T[]> {
+// Fetch public display flags and budget labels together for the visible jobs.
+async function withPublishedJobDetails<T extends { id: string; currency?: string; budget_label?: string }>(jobs: T[]): Promise<T[]> {
   if (!jobs.length) return jobs;
 
   try {
@@ -53,8 +53,18 @@ async function withPublishedBudgets<T extends { id: string; budget_label?: strin
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return jobs;
-    const { budgets } = await response.json() as { budgets: Record<string, string> };
-    return jobs.map((job) => ({ ...job, budget_label: budgets[job.id] }));
+    const { budgets, localOnlyIds } = await response.json() as {
+      budgets: Record<string, string>;
+      localOnlyIds?: string[];
+    };
+    const localOnly = new Set(localOnlyIds);
+    return jobs.map((job) => ({
+      ...job,
+      budget_label: budgets[job.id],
+      currency: localOnly.has(job.id) && !/\|localonly=1(?:\||$)/.test(job.currency ?? '')
+        ? `${job.currency || 'INR'}|localonly=1`
+        : job.currency,
+    }));
   } catch {
     return jobs;
   }
@@ -67,7 +77,7 @@ export async function fetchPublicJob(slug: string): Promise<PublicJob | null> {
   if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
   if (row) {
-    const [job] = await withPublishedBudgets([row as PublicJob]);
+    const [job] = await withPublishedJobDetails([row as PublicJob]);
     return job;
   }
   // Closed, on-hold or non-public requirements are still valid shared links.
@@ -90,5 +100,5 @@ export async function listPublicJobs(
     p_offset: offset,
   });
   if (error) throw error;
-  return withPublishedBudgets((data || []) as PublicJobSummary[]);
+  return withPublishedJobDetails((data || []) as PublicJobSummary[]);
 }

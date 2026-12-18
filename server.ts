@@ -1227,7 +1227,8 @@ function sanitizePublicCurrency(raw: unknown): string {
   const base = str.split('|')[0].trim() || 'INR';
   const cat = /\|cat=(it|non_it)(?:\||$)/.exec(str);
   const pt = /\|pt=(bench|market|both)(?:\||$)/.exec(str);
-  return base + (cat ? `|cat=${cat[1]}` : '') + (pt ? `|pt=${pt[1]}` : '');
+  const localOnly = /\|localonly=1(?:\||$)/.test(str);
+  return base + (cat ? `|cat=${cat[1]}` : '') + (pt ? `|pt=${pt[1]}` : '') + (localOnly ? '|localonly=1' : '');
 }
 
 function resolveServerGeminiApiKey(): string | null {
@@ -1701,7 +1702,7 @@ async function startServer() {
     }
 
     res.set('Cache-Control', 'no-store');
-    if (ids.length === 0) return res.json({ budgets: {} });
+    if (ids.length === 0) return res.json({ budgets: {}, localOnlyIds: [] });
     const admin = getSupabaseAdmin();
     if (!admin) return res.status(503).json({ error: 'Job budgets unavailable' });
 
@@ -1715,13 +1716,15 @@ async function startServer() {
       if (error) throw error;
 
       const budgets: Record<string, string> = {};
+      const localOnlyIds: string[] = [];
       for (const row of data) {
         if (enterpriseStore.deletedRequirements[row.id]?.isDeleted || isRequirementSoftDeleted(row)) continue;
         const meta = parseRequirementMeta(row);
+        if (meta.localCandidatesOnly) localOnlyIds.push(row.id);
         if (![meta.budgetMin, meta.budgetMax].some((amount) => amount != null && Number.isFinite(amount) && amount > 0)) continue;
         budgets[row.id] = formatBudgetDisplay(meta).formatted + budgetGstSuffix(meta);
       }
-      return res.json({ budgets });
+      return res.json({ budgets, localOnlyIds });
     } catch (error) {
       console.error('[public-job-budgets] Lookup failed:', error);
       return res.status(500).json({ error: 'Job budgets unavailable' });
@@ -1776,7 +1779,7 @@ async function startServer() {
 
       const rows = await response.json() as Array<Record<string, unknown>>;
       if (rows.length > 0 && rows[0].id) {
-        // Public pages never receive budget / client-mapping metadata, only category and profile type.
+        // Public pages only receive public display flags from the currency metadata.
         return res.json({ ...rows[0], currency: sanitizePublicCurrency(rows[0].currency) });
       }
 

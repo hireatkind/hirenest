@@ -214,6 +214,9 @@ export function buildSanitizedWhatsAppMessage(params: {
     `• *Role:* ${requirement.title} (#${shortCode})`,
     `• *Employment Type:* ${empLabel} (${modeLabel})`,
     `• *Location:* ${requirement.location}`,
+    ...(parseRequirementMeta(requirement).localCandidatesOnly
+      ? ['• *Local candidates only:* Apply only if you are currently based in the job location.']
+      : []),
     `• *Experience Required:* ${expRange}`,
     `• *Key Skills:* ${topSkills}`,
     `• *Compensation:* ${budgetLine}`,
