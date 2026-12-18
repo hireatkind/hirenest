@@ -37,12 +37,6 @@ export function hasBgvRequired(requirement?: {
   );
 }
 
-function profilesOf(requirement: Props['requirement']): Array<'bench' | 'market'> {
-  const profileType = parseRequirementMeta(requirement).profileType;
-  if (!profileType) return [];
-  return profileType === 'both' ? ['bench', 'market'] : [profileType];
-}
-
 /**
  * Ribbon tags shown above a requirement title: "IT" / "Non-IT", plus "Bench profile" /
  * "Market profile" when the requirement specifies one, and a floating "BGV" cloud badge
@@ -51,7 +45,8 @@ function profilesOf(requirement: Props['requirement']): Array<'bench' | 'market'
 export function RequirementRibbon({ requirement, className = '' }: Props) {
   const category = classifyRequirement(requirement);
   const isIt = category === 'it';
-  const profiles = profilesOf(requirement);
+  const { profileType, localCandidatesOnly } = parseRequirementMeta(requirement);
+  const profiles = profileType === 'both' ? ['bench', 'market'] : profileType ? [profileType] : [];
   const hasBgv = hasBgvRequired(requirement);
   const base =
     'inline-flex items-center h-[18px] pl-2 pr-3 mb-1 whitespace-nowrap shrink-0 text-[10px] leading-[18px] font-semibold uppercase tracking-[0.08em] text-white';
@@ -96,6 +91,11 @@ export function RequirementRibbon({ requirement, className = '' }: Props) {
                 : requirement.status === 'draft' ? 'Draft'
                 : requirement.status === 'pending_approval' ? 'Pending approval'
                 : requirement.status.replace(/_/g, ' ')}
+        </span>
+      )}
+      {localCandidatesOnly && (
+        <span className="inline-flex h-[18px] shrink-0 items-center whitespace-nowrap rounded-[3px] bg-[var(--status-warning-bg)] px-2 mb-1 text-[10px] font-semibold text-[var(--status-warning)]">
+          Local candidates only
         </span>
       )}
       {profiles.map((profile) => (

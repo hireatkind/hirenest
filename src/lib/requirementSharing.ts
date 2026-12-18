@@ -1,5 +1,6 @@
 import { formatRequirementBudgetWithSubtitle } from './format';
 import { formatExperienceRange } from './format';
+import { parseRequirementMeta } from './enterpriseLifecycle';
 import { decomposeCompoundSkills } from './matchingEngine';
 import type { Requirement, Submission } from '../types/db';
 
@@ -175,6 +176,9 @@ export function buildSanitizedWhatsAppMessage(params: {
       ? `Hello ${recipientName.trim()} Team,`
       : 'Hello Vendor Partner,';
     const effectiveSla = slaHours || requirement.submission_sla_hours || 48;
+    const locationNotice = parseRequirementMeta(requirement).localCandidatesOnly
+      ? ['• *Local candidates only:* Verify the candidate’s current location. Get client approval before submitting candidates based elsewhere.']
+      : [];
 
     return [
       `${greeting}`,
@@ -185,6 +189,7 @@ export function buildSanitizedWhatsAppMessage(params: {
       `• *Client:* Verified Enterprise Client (Confidential · Managed by HireNestOS)`,
       `• *Engagement:* ${empLabel} · ${modeLabel}`,
       `• *Location:* ${requirement.location}`,
+      ...locationNotice,
       `• *Experience:* ${expRange}`,
       `• *Openings:* ${requirement.openings}`,
       `• *Mandatory Skills:* ${topSkills}`,

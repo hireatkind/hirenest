@@ -1,5 +1,4 @@
 import { listAcknowledgedShares, runVendorSlaReminders, sendManualVendorSlaReminder } from './vendorSlaReminders';
-import { budgetGstSuffix } from './src/lib/format';
 import { suggestJobSkillsOffline } from './src/lib/jobSkillSuggestions';
 import { runTrialNotificationJob } from './trialNotifications';
 import express from 'express';
@@ -1719,7 +1718,7 @@ async function startServer() {
         if (enterpriseStore.deletedRequirements[row.id]?.isDeleted || isRequirementSoftDeleted(row)) continue;
         const meta = parseRequirementMeta(row);
         if (![meta.budgetMin, meta.budgetMax].some((amount) => amount != null && Number.isFinite(amount) && amount > 0)) continue;
-        budgets[row.id] = formatBudgetDisplay(meta).formatted + budgetGstSuffix(meta);
+        budgets[row.id] = formatBudgetDisplay(meta).formatted;
       }
       return res.json({ budgets });
     } catch (error) {

@@ -1,4 +1,5 @@
 import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
+import { LocalCandidatesNotice } from '../../components/domain/LocalCandidatesNotice';
 import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { parseJobDescription } from '../../lib/jobDescription';
 import { usePersistedState } from '../../lib/usePersistedState';
@@ -1625,6 +1626,7 @@ export const HqRequirementDetailPage: React.FC = () => {
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
+              <LocalCandidatesNotice requirement={req} />
               {hasBgvRequired(req) && (
                 <div className="rounded-[8px] border border-sky-500/30 bg-sky-500/5 p-4 flex items-start gap-3">
                   <div className="h-9 w-9 rounded-full bg-sky-500/10 flex items-center justify-center shrink-0 text-sky-600 mt-0.5">

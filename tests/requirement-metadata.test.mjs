@@ -289,6 +289,7 @@ try {
     assert.equal(api.parseRequirementMeta("INR").localCandidatesOnly, false);
     const notice = api.renderLocalCandidatesNotice({ currency, location: "Bengaluru" });
     assert.match(notice, /Local candidates only/);
+    assert.match(api.renderRibbon({ currency }), /Local candidates only/);
     assert.match(notice, /Bengaluru/);
     assert.match(notice, /client’s approval/);
     assert.equal(api.renderLocalCandidatesNotice({ currency: "INR", location: "Bengaluru" }), "");
