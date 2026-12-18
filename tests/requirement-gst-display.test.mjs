@@ -8,11 +8,11 @@ import {formatRequirementBudgetWithSubtitle,formatCurrency} from '../src/lib/for
 import {VendorCommercialSummary,VendorPaymentTermsCard} from '../src/components/domain/VendorCommercialSummary.tsx';
 const commercial=JSON.stringify({version:1,mode:'percentage',charge:'8.33',vendorPercent:'50',gstPercent:'18',tax:'inclusive'});
 const requirement=(budgetTax)=>({id:'test',client_org_id:'',vendor_visible_budget:10,employment_type:'full_time',currency:encodeRequirementMetaToCurrency({isClientMapped:false,budgetUnit:'LPA',budgetMode:'fixed',budgetMin:10,budgetMax:10,commercial,budgetTax})});
-test('candidate budgets are plain even when old budgets or commissions have a GST setting',()=>{
- for (const tax of [null,'inclusive','exclusive']) {
+test('candidate budgets display only their own explicit GST choice',()=>{
+ for (const [tax,suffix] of [[null,''],['inclusive',' with GST'],['exclusive',' without GST']]) {
   const req=requirement(tax);
-  assert.equal(formatRequirementBudgetWithSubtitle(req).formatted,'₹10 LPA');
-  assert.equal(formatCurrency(10,req.currency),'₹10 LPA');
+  assert.equal(formatRequirementBudgetWithSubtitle(req).formatted,'₹10 LPA'+suffix);
+  assert.equal(formatCurrency(10,req.currency),'₹10 LPA'+suffix);
  }
 });
 test('commission continues to display its own GST choice',()=>{
@@ -41,12 +41,15 @@ test('key facts show only vendor fee as a right-aligned value',()=>{
  assert.doesNotMatch(html,/HireNest|8.33%|GST not specified/);
 });
 
-test('all budget units omit saved GST labels',()=>{
+test('every budget unit shows GST only when selected',()=>{
  for (const budgetUnit of ['LPA','LPM','KPM','HOURLY']) {
-  for (const budgetTax of ['inclusive','exclusive']) {
+  for (const [budgetTax,suffix] of [[null,''],['inclusive',' with GST'],['exclusive',' without GST']]) {
    const req={...requirement(budgetTax),currency:encodeRequirementMetaToCurrency({isClientMapped:false,budgetUnit,budgetMode:'range',budgetMin:12,budgetMax:15,budgetTax})};
-   assert.doesNotMatch(formatRequirementBudgetWithSubtitle(req).formatted,/GST/);
-   assert.doesNotMatch(formatCurrency(15,req.currency),/GST/);
+   const outputs=[formatRequirementBudgetWithSubtitle(req).formatted,formatCurrency(15,req.currency)];
+   for (const output of outputs) {
+    if (suffix) assert.ok(output.endsWith(suffix));
+    else assert.doesNotMatch(output,/GST/);
+   }
   }
  }
 });
@@ -54,7 +57,7 @@ test('all budget units omit saved GST labels',()=>{
 test('vendor shares include the selected locality rule and a plain candidate budget',()=>{
  const req={...requirement('exclusive'),title:'Test requirement',location:'Bangalore',skills:[],
    currency:encodeRequirementMetaToCurrency({isClientMapped:false,budgetUnit:'LPA',budgetMode:'range',
-     budgetMin:15,budgetMax:22,budgetTax:'exclusive',localCandidatesOnly:true,commercial})};
+     budgetMin:15,budgetMax:22,localCandidatesOnly:true,commercial})};
  const message=buildSanitizedWhatsAppMessage({requirement:req,audienceType:'vendor',shareUrl:'https://example.com'});
  assert.match(message,/Bangalore/);
  assert.match(message,/Local candidates only/);
@@ -62,6 +65,13 @@ test('vendor shares include the selected locality rule and a plain candidate bud
  assert.doesNotMatch(message,/GST/);
  const publicMessage=buildSanitizedWhatsAppMessage({requirement:req,audienceType:'direct_candidate',shareUrl:'https://example.com'});
  assert.doesNotMatch(publicMessage,/GST/);
+ for (const [budgetTax,label] of [['inclusive','with GST'],['exclusive','without GST']]) {
+  const selected={...req,currency:encodeRequirementMetaToCurrency({...parseRequirementMeta(req),budgetTax})};
+  for (const audienceType of ['vendor','direct_candidate']) {
+   const shared=buildSanitizedWhatsAppMessage({requirement:selected,audienceType,shareUrl:'https://example.com'});
+   assert.ok(shared.includes('₹15–22 LPA '+label));
+  }
+ }
 });
 
 test('payment card contains vendor fee and payment terms together, without platform share',()=>{

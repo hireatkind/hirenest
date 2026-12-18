@@ -11,7 +11,7 @@ import {
   getSavedBgvSuggestions,
   saveBgvSuggestion,
 } from '../../lib/bgv';
-import { parseExperienceInput } from '../../lib/format';
+import { parseExperienceInput, budgetGstSuffix } from '../../lib/format';
 import { z } from 'zod';
 import {
   Dialog,
@@ -117,6 +117,7 @@ export const RequirementFormModal: React.FC<{
 
   const initialMeta = parseRequirementMeta(initialRequirement);
   const [commercial, setCommercial] = useState<VendorCommercial | null>(() => readCommercial(initialMeta.commercial));
+  const [budgetTax, setBudgetTax] = useState<'inclusive' | 'exclusive' | ''>(initialMeta.budgetTax ?? '');
 
   // Controlled state for all requirement fields (ensuring every input/textarea/select accepts typing reliably)
   const [clientOrgId, setClientOrgId] = useState<string>(
@@ -326,6 +327,7 @@ export const RequirementFormModal: React.FC<{
     setWorkMode(initialRequirement?.work_mode || 'hybrid');
     setEmploymentType(initialRequirement?.employment_type || 'full_time');
     setCommercial(readCommercial(parsed.commercial));
+    setBudgetTax(parsed.budgetTax ?? '');
     setVendorChargePct(
       initialRequirement?.vendor_charge_pct != null ? String(initialRequirement.vendor_charge_pct) : ''
     );
@@ -593,6 +595,7 @@ export const RequirementFormModal: React.FC<{
       if (commercial) validateCommercial(commercial);
       const encodedCurrency = encodeRequirementMetaToCurrency({
         commercial: commercial ? JSON.stringify(commercial) : null,
+        budgetTax: budgetTax || null,
         baseCurrency: values.currency,
         budgetUnit,
         budgetMode,
@@ -705,7 +708,7 @@ export const RequirementFormModal: React.FC<{
             : 'Requirement created',
         description: savedReq.wasDuplicatePrevented
           ? `An identical active requirement (${savedReq.title}) already exists for this client and location. Linked to canonical ID ${savedReq.id.slice(0, 8).toUpperCase()}.`
-          : `${savedReq.title} · ${liveBudgetPreview.formatted}${
+          : `${savedReq.title} · ${liveBudgetPreview.formatted}${budgetGstSuffix({ budgetTax: budgetTax || null })}${
               parsedInternalBudgetNum !== null
                 ? ` (Internal: ${formatBudgetDisplay({ budgetMode: 'fixed', budgetUnit, budgetMin: parsedInternalBudgetNum, budgetMax: parsedInternalBudgetNum, baseCurrency: 'INR' }).formatted})`
                 : ''
@@ -1449,6 +1452,16 @@ export const RequirementFormModal: React.FC<{
             <h4 className="text-[12px] leading-[16px] font-medium text-[var(--text-secondary)]">
               Requirement budget &amp; financial governance
             </h4>
+            <Select
+              label="Budget GST treatment"
+              value={budgetTax}
+              options={[
+                { value: '', label: 'Not specified' },
+                { value: 'inclusive', label: 'With GST' },
+                { value: 'exclusive', label: 'Without GST' },
+              ]}
+              onChange={(event) => setBudgetTax(event.target.value as typeof budgetTax)}
+            />
             {/* Mode Toggle: Budget range vs Fixed budget */}
             <div className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
               <button
@@ -1589,6 +1602,7 @@ export const RequirementFormModal: React.FC<{
                 Preview only
               </div>
               <div className="mt-1 font-mono tabular-nums text-[15px] leading-[20px] font-semibold text-[var(--text-primary)]">
+                {liveBudgetPreview.formatted}{budgetGstSuffix({ budgetTax: budgetTax || null })}
               </div>
               <div className="text-[12px] leading-[16px] text-[var(--text-secondary)]">
                 {liveBudgetPreview.subtitle || BUDGET_UNIT_METADATA[budgetUnit].fullLabel}

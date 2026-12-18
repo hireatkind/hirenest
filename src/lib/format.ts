@@ -13,6 +13,10 @@ export const REQUIREMENT_ROLE_TYPE_LABELS: Record<EmploymentType, string> = {
   part_time: 'Part time',
 };
 
+export function budgetGstSuffix({ budgetTax }: Pick<ReturnType<typeof parseRequirementMeta>, 'budgetTax'>): string {
+  return budgetTax === 'inclusive' ? ' with GST' : budgetTax === 'exclusive' ? ' without GST' : '';
+}
+
 /** 48 -> "48 hours", 72 -> "3 days (72 hours)", 1 -> "1 hour". */
 export function formatSlaHours(hours: number | null | undefined): string {
   if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0) return '-';
@@ -91,7 +95,7 @@ export function formatCurrency(amount: number | null | undefined, currency = 'IN
         budgetMin: meta.budgetMin,
         budgetMax: meta.budgetMax,
         baseCurrency: meta.baseCurrency,
-      }).formatted;
+      }).formatted + budgetGstSuffix(meta);
     }
   }
 
@@ -157,7 +161,7 @@ export function formatRequirementBudgetWithSubtitle(
     workingDaysPerMonth: meta.workingDaysPerMonth,
   });
   return {
-    formatted: display.formatted,
+    formatted: display.formatted + budgetGstSuffix(meta),
     subtitle: display.subtitle,
     unit: display.unit,
     isClientMapped: meta.isClientMapped,
