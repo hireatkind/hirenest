@@ -62,7 +62,7 @@ await q(`insert into organizations (id,name,type,status,domain,staffing_capabili
   ($3,'External client','client','approved','other.example',array['IT'],array['FTE'])`, [partnerOrg,vendorOrg,otherClient]);
 await q("update profiles set role='client_manager',status='active',org_id=$2 where id=$1",[partner,partnerOrg]);
 await q("update profiles set role='client_member',status='active',org_id=$2 where id=$1",[clientOnly,partnerOrg]);
-await q("update profiles set role='vendor_admin',status='active',org_id=$2 where id=$1",[vendor,vendorOrg]);
+await q("update profiles set full_name='Vendor Recruiter',role='vendor_admin',status='active',org_id=$2 where id=$1",[vendor,vendorOrg]);
 const access = async () => (await q('select public.get_partner_workspace_access() as access'))[0].access;
 const switchTo = async role => (await q('select public.switch_partner_workspace($1) as access',[role]))[0].access;
 const create = async (name, email, phone) => (await q(
@@ -99,6 +99,14 @@ await as(admin, () => q(`insert into public.requirements(id,client_org_id,title,
 await q("update requirements set status='open',opened_at=now() where id=$1",[targetReq]);
 
 const publicApplicant = crypto.randomUUID();
+const submissionInformation = {
+  total_experience_years: 8.5, relevant_experience_years: 4.25,
+  current_location: 'Hyderabad', preferred_location: 'Pune',
+};
+const submissionNotes = '  Recent SQL migration\nAvailable for the Pune role.  ';
+const readInformation = async id => (await q(
+  'select public.get_recruiter_submission_information($1) as information', [id],
+))[0].information;
 await q("update requirements set is_public=true where id=$1", [targetReq]);
 await q("insert into auth.users (id,email,raw_user_meta_data) values($1,$2,$3)", [
   publicApplicant, 'applicant@test.example',
@@ -108,11 +116,19 @@ await q("insert into auth.users (id,email,raw_user_meta_data) values($1,$2,$3)",
 const [applicant] = await q('select id from candidates where user_id=$1', [publicApplicant]);
 assert.ok(applicant);
 assert.deepEqual(await q('select id from candidate_matches where candidate_id=$1', [applicant.id]), []);
-await as(publicApplicant, async () => {
-  const [first] = await q('select public.apply_to_requirement($1) as result', [targetReq]);
-  const [retry] = await q('select public.apply_to_requirement($1) as result', [targetReq]);
+const directSubmission = await as(publicApplicant, async () => {
+  const directInformation = { ...submissionInformation, relevant_experience_years: 0 };
+  const [first] = await q('select public.apply_to_requirement_with_information($1,$2) as result', [targetReq, directInformation]);
+  const [retry] = await q('select public.apply_to_requirement_with_information($1,$2) as result', [targetReq, directInformation]);
   assert.equal(first.result.status, 'created');
   assert.equal(retry.result.status, 'duplicate');
+  return first.result.submission_id;
+});
+await as(admin, async () => {
+  const information = await readInformation(directSubmission);
+  assert.equal(information.submitter_name, 'Synthetic Applicant');
+  assert.equal(information.relevant_experience_years, 0);
+  assert.equal(information.notes, null);
 });
 assert.deepEqual(await q('select requirement_id from candidate_matches where candidate_id=$1', [applicant.id]),
   [{ requirement_id: targetReq }]);
@@ -124,10 +140,32 @@ const sourced = await as(vendor, async () => {
   assert.ok((await q('select id from public.requirements where id=$1',[partnerReq])).length);
   await q('select public.acknowledge_requirement($1)',[partnerReq]);
   const candidate = await create('Vendor Candidate','vendor-candidate@test.example','9900000001');
-  const result = await submit(partnerReq,candidate);
+  const submitWithInformation = async (notes, information) => (await q(
+    'select public.submit_candidate_with_information($1,$2,$3,$4) as result',
+    [partnerReq, candidate, notes, information],
+  ))[0].result;
+  await assert.rejects(
+    submitWithInformation(submissionNotes, { ...submissionInformation, relevant_experience_years: 10 }),
+    /Relevant experience cannot exceed total experience/,
+  );
+  const result = await submitWithInformation(submissionNotes, submissionInformation);
   assert.equal(result.status,'created');
+  const retry = await submitWithInformation('Replacement notes', { ...submissionInformation, preferred_location: 'Mumbai' });
+  assert.equal(retry.status, 'duplicate');
   return { candidate, submission: result.submission_id };
 });
+const [vendorProfile] = await q('select full_name from profiles where id=$1', [vendor]);
+const initialInformation = await as(admin, () => readInformation(sourced.submission));
+assert.ok(Number.isFinite(Date.parse(initialInformation.submitted_at)));
+const expectedInformation = {
+  ...submissionInformation,
+  notes: submissionNotes,
+  submitter_organization: 'External vendor',
+  submitter_name: vendorProfile.full_name,
+  submitted_at: initialInformation.submitted_at,
+};
+await as(admin, async () => assert.deepEqual(await readInformation(sourced.submission), expectedInformation));
+await as(vendor, async () => assert.rejects(readInformation(sourced.submission), /Recruiter access required/));
 
 const oldCalculation = '2000-01-01T00:00:00.000Z';
 await q(
@@ -283,6 +321,7 @@ await as(partnerVendorOnly, async () => {
   await assert.rejects(shareWithClient(), /FORBIDDEN/);
 });
 await as(admin, shareWithClient);
+await as(admin, async () => assert.deepEqual(await readInformation(sourced.submission), expectedInformation));
 await as(partnerVendorOnly, async () => {
   const visible = (await hiringActivity()).candidates;
   assert.deepEqual(visible.map(candidate => candidate.id), [sourced.submission]);
@@ -335,6 +374,16 @@ await as(partner, async () => {
 });
 assert.ok((await q("select id from audit_logs where table_name in ('submissions','requirements') and record_id in ($1,$2)",
   [partnerReq,sourced.submission])).length >= 2);
+await as(admin, async () => {
+  const [row] = await q('select public.submit_candidate_with_information($1,$2,$3,$4) as result',
+    [partnerReq, sourced.candidate, 'New submission attempt', submissionInformation]);
+  assert.equal(row.result.submission_id, sourced.submission);
+  const information = await readInformation(sourced.submission);
+  assert.equal(information.notes, 'New submission attempt');
+  assert.equal(information.submitter_name, 'hq@test.example');
+});
+assert.deepEqual(await q('select notes from private.submission_information where submission_id=$1 order by id', [sourced.submission]),
+  [{ notes: submissionNotes }, { notes: 'New submission attempt' }]);
 await as(partner, async () => {
   await switchTo('vendor_admin');
   const team = (await q('select public.organization_team($1) as members',[partnerOrg]))[0].members;

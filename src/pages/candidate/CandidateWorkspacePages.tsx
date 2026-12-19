@@ -59,7 +59,8 @@ import {
   CANDIDATE_STAGE_LABELS,
 } from '../../lib/format';
 import { useToast } from '../../components/ui/Toast';
-import type { CandidateMatch, Requirement } from '../../types/db';
+import type { CandidateMatch, Requirement, SubmissionInformation } from '../../types/db';
+import { SubmissionInformationFields } from '../../components/domain/SubmissionInformationFields';
 
 // Section 9 Copy Rule: Use "Job" (not "Requirement") in the candidate view.
 
@@ -101,11 +102,11 @@ export const CandidateJobsForMePage: React.FC = () => {
     enabled: Boolean(myCandidate?.id),
   });
 
-  const handleConfirmApply = async () => {
+  const handleConfirmApply = async (information: SubmissionInformation) => {
     if (!applyTarget) return;
     setApplying(true);
     try {
-      const res = await applyToRequirementRpc(applyTarget.requirementId);
+      const res = await applyToRequirementRpc(applyTarget.requirementId, information);
       if (res.status === 'duplicate') {
         setDupReason(res.reason || 'You have already applied or been submitted to this job.');
         setApplyTarget(null);
@@ -592,11 +593,14 @@ export const CandidateJobsForMePage: React.FC = () => {
             Your profile and resume will be submitted directly to HireNest Recruiters as a{' '}
             <strong className="text-[var(--text-primary)]">Direct</strong> applicant.
           </p>
+          <SubmissionInformationFields key={applyTarget?.requirementId} id="candidate-match-application"
+            candidate={myCandidate} requirementLocation={applyTarget?.match?.requirements?.location}
+            disabled={applying} onSubmit={handleConfirmApply} />
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setApplyTarget(null)}>
               Cancel
             </Button>
-            <Button onClick={handleConfirmApply} loading={applying}>
+            <Button type="submit" form="candidate-match-application" loading={applying}>
               Confirm application
             </Button>
           </div>
@@ -679,11 +683,11 @@ export const CandidateBrowseJobsPage: React.FC = () => {
     });
   }, [data?.data, effectiveContract, effectiveCategory]);
 
-  const handleApply = async () => {
+  const handleApply = async (information: SubmissionInformation) => {
     if (!selectedJob) return;
     setApplying(true);
     try {
-      const res = await applyToRequirementRpc(selectedJob.id);
+      const res = await applyToRequirementRpc(selectedJob.id, information);
       if (res.status === 'duplicate') {
         toast({
           title: 'Already applied or submitted',
@@ -932,11 +936,14 @@ export const CandidateBrowseJobsPage: React.FC = () => {
               <p className="text-[13px] text-[var(--text-secondary)] whitespace-pre-line max-h-60 overflow-y-auto">
                 {selectedJob.description}
               </p>
+              <SubmissionInformationFields key={selectedJob.id} id="candidate-browse-application"
+                candidate={myCandidate} requirementLocation={selectedJob.location}
+                disabled={applying} onSubmit={handleApply} />
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setSelectedJob(null)}>
                   Cancel
                 </Button>
-                <Button onClick={handleApply} loading={applying}>
+                <Button type="submit" form="candidate-browse-application" loading={applying}>
                   Confirm application
                 </Button>
               </div>

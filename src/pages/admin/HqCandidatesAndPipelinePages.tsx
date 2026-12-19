@@ -1,3 +1,5 @@
+import { SubmissionInformationFields } from '../../components/domain/SubmissionInformationFields';
+import type { SubmissionInformation } from '../../types/db';
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
 import { CandidateEmploymentSummary } from '../../components/domain/CandidateEmploymentSummary';
 import { CandidateEmploymentPanel } from '../../components/domain/CandidateEmploymentPanel';
@@ -569,14 +571,15 @@ export const HqCandidateDetailPage: React.FC = () => {
     }
   };
 
-  const handleSubmitCandidate = async () => {
+  const handleSubmitCandidate = async (information: SubmissionInformation) => {
     if (!submitMatchTarget || !cand) return;
     setSubmitLoading(true);
     try {
       const res = await submitCandidateRpc({
         p_requirement_id: submitMatchTarget.requirement_id,
         p_candidate_id: cand.id,
-        p_notes: submitNotes.trim() || null,
+        p_notes: submitNotes.trim() ? submitNotes : null,
+        p_information: information,
       });
       if (res.status === 'duplicate') {
         setDupReason(res.reason);
@@ -1279,6 +1282,14 @@ export const HqCandidateDetailPage: React.FC = () => {
         {submitMatchTarget && (
           <div className="space-y-4">
             <MatchEvidencePanel match={submitMatchTarget} />
+            <SubmissionInformationFields
+              key={submitMatchTarget.requirement_id}
+              id="hq-candidate-submit"
+              candidate={cand}
+              requirementLocation={submitMatchTarget.requirements?.location}
+              disabled={submitLoading}
+              onSubmit={handleSubmitCandidate}
+            />
             <Textarea
               label="Notes (optional)"
               rows={3}
@@ -1289,7 +1300,7 @@ export const HqCandidateDetailPage: React.FC = () => {
               <Button variant="outline" onClick={() => setSubmitMatchTarget(null)}>
                 Cancel
               </Button>
-              <Button onClick={handleSubmitCandidate} loading={submitLoading}>
+              <Button type="submit" form="hq-candidate-submit" loading={submitLoading}>
                 Confirm submission
               </Button>
             </div>

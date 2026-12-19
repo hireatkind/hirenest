@@ -1,5 +1,6 @@
 import { ClientResumeDownloadButton } from './ClientResumeDownloadButton';
 import { CandidateEmploymentSummary } from './CandidateEmploymentSummary';
+import { RecruiterSubmissionInformation } from './RecruiterSubmissionInformation';
 import React, { useEffect, useRef, useState } from 'react';
 import { displayClientName } from '../../lib/clientIdentity';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -50,6 +51,7 @@ import {
 } from './InterviewModals';
 import {
   fetchSubmissionById,
+  fetchRecruiterSubmissionInformation,
   fetchClientSubmissionFitment,
   fetchSubmissionStageHistory,
   fetchSubmissionClarifications,
@@ -203,6 +205,12 @@ export const SubmissionDetailDrawer: React.FC<{
     queryKey: ['submission_detail', submissionId, clientOrgId, vendorOrgId],
     queryFn: () => fetchSubmissionById(submissionId!, clientOrgId, vendorOrgId),
     enabled: Boolean(submissionId),
+  });
+
+  const submissionInformation = useQuery({
+    queryKey: ['recruiter_submission_information', profile?.id, submissionId],
+    queryFn: () => fetchRecruiterSubmissionInformation(submissionId!),
+    enabled: isHq && Boolean(submissionId && submission),
   });
 
   const { data: history = [] } = useQuery({
@@ -1258,6 +1266,17 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       }
       widthClass="max-w-[780px]"
     >
+      {isHq && submission && (
+        <div className="mb-5 space-y-4">
+          <CandidateEmploymentSummary candidate={submission.candidates} />
+          <RecruiterSubmissionInformation
+            submission={submission}
+            information={submissionInformation.data}
+            loading={submissionInformation.isPending}
+            failed={submissionInformation.isError}
+          />
+        </div>
+      )}
       {isClient && submission && (
         <section className="mb-4 space-y-2">
           <p className="text-sm text-[var(--text-secondary)]">
@@ -1293,7 +1312,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
         </div>
       ) : (
         <div className="space-y-5">
-          <CandidateEmploymentSummary candidate={submission.candidates} />
+          {!isHq && <CandidateEmploymentSummary candidate={submission.candidates} />}
           {submission.rejection_reason && <p className="text-[13px] text-[var(--status-danger)]">{submission.rejection_reason}</p>}
           {isHq &&
             ['closed', 'filled', 'on_hold'].includes(String(submission.requirements?.status)) &&

@@ -1,4 +1,7 @@
 import { OnboardingFields } from '../../components/domain/OnboardingFields';
+import { SubmissionInformationFields } from '../../components/domain/SubmissionInformationFields';
+import { fetchMyCandidateProfile } from '../../api/candidates';
+import type { SubmissionInformation } from '../../types/db';
 import { isApplicationTimeout, publicApplicationReturnPath } from '../../lib/publicApplication';
 import { cleanOnboarding, emptyOnboarding, validateOnboarding } from '../../lib/onboarding';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -389,12 +392,12 @@ export const PublicJobPage: React.FC = () => {
 
 // ---------------------------------------------------------------------
 // Apply modal: lets an unauthenticated visitor sign in or create a
-// candidate account inline, then submits the application immediately —
+// candidate account inline, then confirms the details for this job —
 // no full-page navigation. Reuses the same supabase.auth + RPC calls as
 // the dedicated sign-in/sign-up pages, so no parallel auth path exists.
 // ---------------------------------------------------------------------
 
-type ApplyStep = 'role_select' | 'choice' | 'signin' | 'signup' | 'applying' | 'retry' | 'confirm_email' | 'done' | 'wrong_role';
+type ApplyStep = 'role_select' | 'choice' | 'signin' | 'signup' | 'details' | 'confirm_email' | 'done' | 'wrong_role';
 type ApplyRole = 'candidate' | 'vendor' | 'freelancer';
 
 const ApplyModal: React.FC<{
@@ -402,7 +405,7 @@ const ApplyModal: React.FC<{
   onClose: () => void;
   job: { id: string; title: string; currency: string; location: string | null } | undefined;
   session: unknown;
-  profile: { role?: string } | null;
+  profile: { id: string; role?: string } | null;
   refreshProfile: () => Promise<void>;
   onApplied: () => void;
 }> = ({ open, onClose, job, session, profile, refreshProfile, onApplied }) => {
@@ -414,29 +417,36 @@ const ApplyModal: React.FC<{
   const [onboarding,setOnboarding]=useState({...emptyOnboarding});
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [alreadySubmitted, setAlreadySubmitted] = useState(false);
+  const [candidateProfileId, setCandidateProfileId] = useState<string>();
+  const { data: candidate, isLoading: loadingCandidate } = useQuery({
+    queryKey: ['my_candidate_profile', candidateProfileId],
+    queryFn: () => fetchMyCandidateProfile(candidateProfileId!),
+    enabled: open && step === 'details' && Boolean(candidateProfileId),
+  });
 
   // Reset to the right starting step whenever the modal opens.
   useEffect(() => {
     if (!open) return;
     setError(null);
     setLoading(false);
+    setCandidateProfileId(profile?.id);
     if (session && profile?.role === 'candidate') {
-      void submitApplication();
+      setStep('details');
     } else if (session && profile?.role && profile.role !== 'candidate') {
       setStep('wrong_role');
     } else {
       setStep('role_select');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const submitApplication = async () => {
-    if (!job) return;
-    setStep('applying');
+  const submitApplication = async (information: SubmissionInformation) => {
+    if (!job || applying) return;
+    setApplying(true);
     setError(null);
     try {
-      const result = await applyToRequirementRpc(job.id);
+      const result = await applyToRequirementRpc(job.id, information);
       if (result?.status !== 'created' && result?.status !== 'duplicate') {
         throw new Error('Could not confirm the application. Please try again.');
       }
@@ -446,7 +456,8 @@ const ApplyModal: React.FC<{
       setError(isApplicationTimeout(e)
         ? 'The application took too long to confirm. Try again to check whether it was received.'
         : mapSupabaseError(e));
-      setStep('retry');
+    } finally {
+      setApplying(false);
     }
   };
 
@@ -454,12 +465,13 @@ const ApplyModal: React.FC<{
     setLoading(true);
     setError(null);
     try {
-      const { error: signInErr } = await supabase.auth.signInWithPassword({
+      const { data, error: signInErr } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
       if (signInErr) throw signInErr;
-      await submitApplication();
+      setCandidateProfileId(data.user.id);
+      setStep('details');
       void refreshProfile();
     } catch (e) {
       setError(isApplicationTimeout(e) ? 'Sign-in timed out. Please try again.' : mapSupabaseError(e));
@@ -490,11 +502,12 @@ const ApplyModal: React.FC<{
         },
       });
 
+      let candidateId = data.user?.id;
       if (
         signUpErr?.message?.toLowerCase().includes('already registered') ||
         (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0)
       ) {
-        const { error: signInErr } = await supabase.auth.signInWithPassword({
+        const { data: signIn, error: signInErr } = await supabase.auth.signInWithPassword({
           email: cleanEmail,
           password,
         });
@@ -503,6 +516,7 @@ const ApplyModal: React.FC<{
             'An account with this email already exists. Try signing in instead.'
           );
         }
+        candidateId = signIn.user.id;
       } else if (signUpErr) {
         throw signUpErr;
       } else if (!data.session) {
@@ -510,7 +524,8 @@ const ApplyModal: React.FC<{
         return;
       }
 
-      await submitApplication();
+      setCandidateProfileId(candidateId);
+      setStep('details');
       void refreshProfile();
     } catch (e) {
       setError(isApplicationTimeout(e)
@@ -527,34 +542,29 @@ const ApplyModal: React.FC<{
       : step === 'confirm_email' ? 'Confirm your email'
       : step === 'wrong_role'
         ? 'Candidate account required'
-        : step === 'applying'
-          ? 'Submitting your application…'
-          : step === 'role_select'
+        : step === 'role_select'
             ? 'How would you like to proceed?'
             : `Apply${job ? ` for ${job.title}` : ''}`;
 
   return (
     <Dialog open={open} onClose={onClose} title={title} maxWidth="max-w-[420px]">
-      {job && parseRequirementMeta(job.currency).localCandidatesOnly && ['role_select', 'choice', 'signin', 'signup'].includes(step) && (
+      {job && parseRequirementMeta(job.currency).localCandidatesOnly && ['role_select', 'choice', 'signin', 'signup', 'details'].includes(step) && (
         <p className="mb-3 rounded-md bg-[var(--status-warning-bg)] p-3 text-sm text-[var(--status-warning)]">
           Only candidates currently based in {job.location || 'the job location'} should apply.
         </p>
       )}
-      {step === 'applying' && (
-        <div className="flex items-center justify-center py-8">
-          <div
-            className="h-6 w-6 rounded-full border-2 border-t-transparent animate-spin"
-            style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
-          />
-        </div>
-      )}
-
-      {step === 'retry' && (
+      {step === 'details' && job && (
         <div className="space-y-3 py-3">
-          <p role="alert" className="text-sm text-[var(--status-danger)]">{error}</p>
-          <Button type="button" className="w-full" onClick={() => void submitApplication()}>
-            Retry application
-          </Button>
+          {loadingCandidate ? <p role="status" className="text-sm">Loading your profile…</p> : (
+            <>
+              <SubmissionInformationFields key={job.id} id="public-job-application" candidate={candidate}
+                requirementLocation={job.location} disabled={applying} onSubmit={submitApplication} />
+              {error && <p role="alert" className="text-sm text-[var(--status-danger)]">{error}</p>}
+              <Button type="submit" form="public-job-application" className="w-full" loading={applying}>
+                Confirm application
+              </Button>
+            </>
+          )}
         </div>
       )}
 

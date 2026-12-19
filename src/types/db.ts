@@ -273,6 +273,22 @@ export type SubmissionValidationState =
   | 'approved'
   | 'rejected_by_recruiter';
 
+export interface SubmissionInformation {
+  total_experience_years: number;
+  relevant_experience_years: number;
+  current_location: string;
+  preferred_location: string;
+}
+
+export type RecruiterSubmissionInformation = {
+  [Key in keyof SubmissionInformation]: SubmissionInformation[Key] | null;
+} & {
+  submitter_name: string | null;
+  submitter_organization: string | null;
+  submitted_at: string;
+  notes: string | null;
+};
+
 export interface Submission {
   id: string;
   requirement_id: string;

@@ -1,3 +1,5 @@
+import { SubmissionInformationFields } from '../../components/domain/SubmissionInformationFields';
+import type { SubmissionInformation } from '../../types/db';
 import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { VendorCommercialSummary, VendorPaymentTermsCard } from '../../components/domain/VendorCommercialSummary';
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
@@ -1023,14 +1025,15 @@ export const VendorRequirementDetailPage: React.FC = () => {
     }
   };
 
-  const handleConfirmSubmit = async () => {
+  const handleConfirmSubmit = async (information: SubmissionInformation) => {
     if (!submitTarget || !id) return;
     setSubmitting(true);
     try {
       const res = await submitCandidateRpc({
         p_requirement_id: id,
         p_candidate_id: submitTarget.candidate_id,
-        p_notes: submitNotes.trim() || null,
+        p_notes: submitNotes.trim() ? submitNotes : null,
+        p_information: information,
       });
       if (res.status === 'created' && res.auto_rejected) {
         await queryClient.invalidateQueries();
@@ -1087,14 +1090,15 @@ export const VendorRequirementDetailPage: React.FC = () => {
     }
   };
 
-  const handleManualCandSubmit = async () => {
+  const handleManualCandSubmit = async (information: SubmissionInformation) => {
     if (!manualSelectedCandId || !id) return;
     setManualCandSubmitting(true);
     try {
       const res = await submitCandidateRpc({
         p_requirement_id: id,
         p_candidate_id: manualSelectedCandId,
-        p_notes: manualCandNotes.trim() || null,
+        p_notes: manualCandNotes.trim() ? manualCandNotes : null,
+        p_information: information,
       });
       if (res.status === 'created' && res.auto_rejected) {
         await queryClient.invalidateQueries();
@@ -1528,6 +1532,14 @@ export const VendorRequirementDetailPage: React.FC = () => {
           <div className="space-y-4">
             <LocalCandidatesNotice requirement={req} />
             <MatchEvidencePanel match={submitTarget} />
+            <SubmissionInformationFields
+              key={submitTarget.candidate_id}
+              id="vendor-requirement-submit"
+              candidate={submitTarget.candidates}
+              requirementLocation={req.location}
+              disabled={submitting}
+              onSubmit={handleConfirmSubmit}
+            />
             <Textarea
               label="Submission notes"
               rows={3}
@@ -1539,7 +1551,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
               <Button variant="outline" onClick={() => setSubmitTarget(null)}>
                 Cancel
               </Button>
-              <Button onClick={handleConfirmSubmit} loading={submitting}>
+              <Button type="submit" form="vendor-requirement-submit" loading={submitting}>
                 Confirm submission
               </Button>
             </div>
@@ -1669,6 +1681,14 @@ export const VendorRequirementDetailPage: React.FC = () => {
                     </div>
                   );
                 })()}
+                <SubmissionInformationFields
+                  key={manualSelectedCandId}
+                  id="vendor-requirement-manual-submit"
+                  candidate={manualCandList.find((candidate) => candidate.id === manualSelectedCandId)}
+                  requirementLocation={req.location}
+                  disabled={!manualSelectedCandId || manualCandSubmitting}
+                  onSubmit={handleManualCandSubmit}
+                />
                 <Textarea
                   label="Notes (optional)"
                   value={manualCandNotes}
@@ -1681,7 +1701,7 @@ export const VendorRequirementDetailPage: React.FC = () => {
                   <Button
                     size="sm"
                     disabled={!manualSelectedCandId || manualCandSubmitting}
-                    onClick={handleManualCandSubmit}
+                    type="submit" form="vendor-requirement-manual-submit"
                   >
                     {manualCandSubmitting ? 'Submitting…' : 'Submit Candidate'}
                   </Button>
@@ -2074,14 +2094,15 @@ export const VendorCandidateDetailPage: React.FC = () => {
       : { title: 'Candidate submitted to requirement', tone: 'success' });
   }
 
-  const handleSubmitToRequirement = async () => {
+  const handleSubmitToRequirement = async (information: SubmissionInformation) => {
     if (!submitTarget || !cand || submitting) return;
     setSubmitting(true);
     try {
       const res = await submitCandidateRpc({
         p_requirement_id: submitTarget.requirement_id,
         p_candidate_id: cand.id,
-        p_notes: submitNotes.trim() || null,
+        p_notes: submitNotes.trim() ? submitNotes : null,
+        p_information: information,
       });
       setSubmitTarget(null);
       if (res.status === 'duplicate') {
@@ -2116,14 +2137,15 @@ export const VendorCandidateDetailPage: React.FC = () => {
     setManualReqOpen(true);
   };
 
-  const handleManualSubmit = async () => {
+  const handleManualSubmit = async (information: SubmissionInformation) => {
     if (!manualSelectedReq || !id || manualReqSubmitting) return;
     setManualReqSubmitting(true);
     try {
       const res = await submitCandidateRpc({
         p_requirement_id: manualSelectedReq.id,
         p_candidate_id: id,
-        p_notes: manualReqNotes.trim() || null,
+        p_notes: manualReqNotes.trim() ? manualReqNotes : null,
+        p_information: information,
       });
       if (res.status === 'duplicate') {
         setManualReqDupReason(res.reason ?? 'Already submitted to this requirement.');
@@ -2500,6 +2522,14 @@ export const VendorCandidateDetailPage: React.FC = () => {
           <div className="space-y-4">
             <LocalCandidatesNotice requirement={submitTarget.requirements} />
             <MatchEvidencePanel match={submitTarget} />
+            <SubmissionInformationFields
+              key={submitTarget.requirement_id}
+              id="vendor-candidate-submit"
+              candidate={cand}
+              requirementLocation={submitTarget.requirements?.location}
+              disabled={submitting}
+              onSubmit={handleSubmitToRequirement}
+            />
             <Textarea
               label="Submission notes"
               rows={3}
@@ -2511,7 +2541,7 @@ export const VendorCandidateDetailPage: React.FC = () => {
               <Button variant="outline" onClick={() => setSubmitTarget(null)}>
                 Cancel
               </Button>
-              <Button onClick={handleSubmitToRequirement} loading={submitting}>
+              <Button type="submit" form="vendor-candidate-submit" loading={submitting}>
                 Confirm submission
               </Button>
             </div>
@@ -2746,6 +2776,14 @@ export const VendorCandidateDetailPage: React.FC = () => {
                 )}
               </div>
             )}
+            <SubmissionInformationFields
+              key={manualSelectedReq?.id}
+              id="vendor-candidate-manual-submit"
+              candidate={cand}
+              requirementLocation={manualSelectedReq?.location}
+              disabled={!manualSelectedReq || manualReqSubmitting}
+              onSubmit={handleManualSubmit}
+            />
             <Textarea
               label="Notes (optional)"
               value={manualReqNotes}
@@ -2758,7 +2796,7 @@ export const VendorCandidateDetailPage: React.FC = () => {
               <Button
                 size="sm"
                 disabled={!manualSelectedReq || manualReqSubmitting}
-                onClick={handleManualSubmit}
+                type="submit" form="vendor-candidate-manual-submit"
               >
                 {manualReqSubmitting ? 'Submitting…' : 'Submit Candidate'}
               </Button>
@@ -3380,14 +3418,15 @@ export const VendorMatchIntelligencePage: React.FC = () => {
       .sort((a, b) => b.final_score - a.final_score);
   }, [requirements, activeCandidate, candReqSearch]);
 
-  const handleConfirmSubmit = async () => {
+  const handleConfirmSubmit = async (information: SubmissionInformation) => {
     if (!submitMatchTarget) return;
     setSubmitting(true);
     try {
       const res = await submitCandidateRpc({
         p_requirement_id: submitMatchTarget.match.requirement_id,
         p_candidate_id: submitMatchTarget.match.candidate_id,
-        p_notes: submitMatchTarget.notes.trim() || null,
+        p_notes: submitMatchTarget.notes.trim() ? submitMatchTarget.notes : null,
+        p_information: information,
       });
       if (res.status === 'created' && res.auto_rejected) {
         await queryClient.invalidateQueries();
@@ -3412,14 +3451,15 @@ export const VendorMatchIntelligencePage: React.FC = () => {
     }
   };
 
-  const handleManualModalSubmit = async () => {
+  const handleManualModalSubmit = async (information: SubmissionInformation) => {
     if (!manualModalCandId || !activeReqId) return;
     setSubmitting(true);
     try {
       const res = await submitCandidateRpc({
         p_requirement_id: activeReqId,
         p_candidate_id: manualModalCandId,
-        p_notes: manualModalNotes.trim() || null,
+        p_notes: manualModalNotes.trim() ? manualModalNotes : null,
+        p_information: information,
       });
       if (res.status === 'created' && res.auto_rejected) {
         await queryClient.invalidateQueries();
@@ -3849,6 +3889,14 @@ export const VendorMatchIntelligencePage: React.FC = () => {
                 )}
             </div>
 
+            <SubmissionInformationFields
+              key={submitMatchTarget.match.requirement_id + ':' + submitMatchTarget.match.candidate_id}
+              id="vendor-match-submit"
+              candidate={submitMatchTarget.match.candidates}
+              requirementLocation={submitMatchTarget.match.requirements?.location}
+              disabled={submitting}
+              onSubmit={handleConfirmSubmit}
+            />
             <Textarea
               label="Submission notes (optional)"
               placeholder="Add key highlights or recruiter notes..."
@@ -3870,7 +3918,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
               <Button
                 size="sm"
                 loading={submitting}
-                onClick={handleConfirmSubmit}
+                type="submit" form="vendor-match-submit"
               >
                 Confirm submission
               </Button>
@@ -3933,6 +3981,14 @@ export const VendorMatchIntelligencePage: React.FC = () => {
             );
           })()}
 
+          <SubmissionInformationFields
+            key={activeReqId + ':' + manualModalCandId}
+            id="vendor-match-manual-submit"
+            candidate={candidates.find((candidate) => candidate.id === manualModalCandId)}
+            requirementLocation={activeReq?.location}
+            disabled={!activeReqId || !manualModalCandId || submitting}
+            onSubmit={handleManualModalSubmit}
+          />
           <Textarea
             label="Notes (optional)"
             placeholder="Add any context for the recruiter..."
@@ -3953,7 +4009,7 @@ export const VendorMatchIntelligencePage: React.FC = () => {
               size="sm"
               disabled={!manualModalCandId || submitting}
               loading={submitting}
-              onClick={handleManualModalSubmit}
+              type="submit" form="vendor-match-manual-submit"
             >
               Submit candidate
             </Button>

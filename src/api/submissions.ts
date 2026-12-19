@@ -7,7 +7,9 @@ import type {
   CandidateMatch,
   CandidateSource,
   Requirement,
+  RecruiterSubmissionInformation,
   Submission,
+  SubmissionInformation,
   SubmissionAssessment,
   SubmissionClarification,
   SubmissionStage,
@@ -177,6 +179,7 @@ export async function submitCandidateRpc(params: {
   p_requirement_id: string;
   p_candidate_id: string;
   p_notes?: string | null;
+  p_information: SubmissionInformation;
 }): Promise<SubmitCandidateResult> {
   // Vendors can see open requirements before HQ creates their formal share row; make sure it
   // exists (no-op for internal users, and never overrides a share HQ revoked).
@@ -200,7 +203,10 @@ export async function submitCandidateRpc(params: {
   } catch (e) {
     if (e instanceof Error && /withdrawn|not open|not approved/i.test(e.message)) throw e;
   }
-  const { data, error } = await supabase.rpc('submit_candidate', params);
+  const { data, error } = await supabase.rpc('submit_candidate_with_information', {
+    ...params,
+    p_notes: params.p_notes ?? null,
+  });
   if (error) throw error;
   const result = data as SubmitCandidateResult;
 
@@ -214,11 +220,21 @@ export async function submitCandidateRpc(params: {
   return result;
 }
 
+export async function fetchRecruiterSubmissionInformation(submissionId: string) {
+  const { data, error } = await supabase.rpc('get_recruiter_submission_information', {
+    p_submission_id: submissionId,
+  });
+  if (error) throw error;
+  return data as RecruiterSubmissionInformation | null;
+}
+
 export async function applyToRequirementRpc(
-  requirementId: string
+  requirementId: string,
+  information: SubmissionInformation,
 ): Promise<ApplyToRequirementResult> {
-  const { data, error } = await supabase.rpc('apply_to_requirement', {
+  const { data, error } = await supabase.rpc('apply_to_requirement_with_information', {
     p_requirement_id: requirementId,
+    p_information: information,
   });
   if (error) throw error;
   const result = data as ApplyToRequirementResult;
