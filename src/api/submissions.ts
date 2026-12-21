@@ -376,6 +376,14 @@ export async function approveSubmissionRpc(submissionId: string): Promise<void> 
   if (error) throw error;
 }
 
+export async function approveSubmissionDirectRpc(submissionId: string, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('approve_submission_direct', {
+    p_submission_id: submissionId,
+    p_reason: reason,
+  });
+  if (error) throw error;
+}
+
 export async function requestClarificationRpc(params: {
   p_submission_id: string;
   p_missing_skills: string[];

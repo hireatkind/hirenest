@@ -269,15 +269,32 @@ await as(admin, async () => {
   await assert.rejects(shareWithClient(), /Admin Recruiter approval required/);
 });
 await q('update submission_assessments set reviewed_at=now() where submission_id=$1', [sourced.submission]);
-await q(`with completed_interview as (
-  insert into interviews(submission_id, round_type, round_number, scheduled_at, status, created_by)
-  values ($1, 'initial_screening', 1, now(), 'completed', $2) returning id
-)
-insert into validation_interviews(submission_id, interview_id, attendance, recommendation, conducted_by)
-select $1, id, 'attended', 'approve', $2 from completed_interview`, [sourced.submission, admin]);
+const approveDirect = () => q("select public.approve_submission_direct($1,'Direct internal team approval')", [sourced.submission]);
+const approveForSharing = () => q('select public.approve_submission($1)', [sourced.submission]);
+await as(vendor, () => assert.rejects(approveDirect(), /Internal recruiter approval required/));
+await as(partner, () => assert.rejects(approveDirect(), /Internal recruiter approval required/));
+await as(admin, async () => {
+  await assert.rejects(approveForSharing(), /Validation interview must be recorded/);
+  await assert.rejects(approveDirect(), /Open clarification requests must be resolved/);
+});
 await q(`update submission_clarifications set status='resolved', resolved_at=now() where submission_id=$1`,
   [sourced.submission]);
-await as(admin, () => q('select public.approve_submission($1)', [sourced.submission]));
+await q('update submissions set is_valid=false where id=$1', [sourced.submission]);
+await as(admin, () => assert.rejects(approveDirect(), /Invalid submissions cannot be approved/));
+await q('update submissions set is_valid=true where id=$1', [sourced.submission]);
+await as(admin, async () => {
+  await approveDirect();
+  await approveDirect();
+  await approveForSharing();
+  assert.deepEqual(await q(`select stage, validation_state, approved_by, shared_with_client_at
+    from submissions where id=$1`, [sourced.submission]), [
+    { stage: 'recruiter_review', validation_state: 'approved', approved_by: admin, shared_with_client_at: null },
+  ]);
+});
+assert.deepEqual(await q(`select actor_id, new_data->>'reason' as reason from audit_logs
+  where table_name='submissions' and record_id=$1 and action='DIRECT_RECRUITER_APPROVAL'`, [sourced.submission]), [
+  { actor_id: admin, reason: 'Direct internal team approval' },
+]);
 await as(partnerVendorOnly, async () => {
   assert.deepEqual((await hiringActivity()).candidates, []);
   await assert.rejects(shareWithClient(), /FORBIDDEN/);
@@ -371,7 +388,7 @@ await as(admin, async () => {
   await q("select public.set_requirement_status($1,'closed')", [targetReq]);
   assert.equal((await q('select status from requirements where id=$1', [targetReq]))[0].status, 'closed');
 });
-console.log('PASS strategic partner publication, tenant isolation, cross-org submission, role switching and revocation');
+console.log('PASS direct approval and guarded client sharing, strategic partner publication, tenant isolation, role switching and revocation');
 } finally {
   await db.close();
 }

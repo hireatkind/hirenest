@@ -59,6 +59,7 @@ import {
   transitionSubmissionRpc,
   markSubmissionInvalidRpc,
   approveSubmissionRpc,
+  approveSubmissionDirectRpc,
 } from '../../api/submissions';
 import {
   fetchInterviews,
@@ -105,7 +106,7 @@ import {
   getResumeSignedUrl, resumeMatchInputQueryOptions, reviewCandidateEvidenceDocument,
 } from '../../api/candidates';
 import { useToast } from '../ui/Toast';
-import type { AppRole, Interview, SubmissionStage } from '../../types/db';
+import type { AppRole, Interview, Submission, SubmissionStage } from '../../types/db';
 
 const SKILL_STATUS_TONES: Record<SkillEvidenceStatus, BadgeTone> = {
   matched: 'emerald',
@@ -750,8 +751,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
   };
 
   const handleQuickApprove = async () => {
-    if (!valRecord || !submission) return;
-    const r = valRecord.validationInterview.ratings;
+    if (!valRecord || !submission || savingVal) return;
     const isOverride = valRecord.validationInterview.status !== 'completed';
 
     const verifiedSkillsList = valRecord.matchSummary.skills
@@ -804,28 +804,19 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       decisionHistory: [logEntry, ...valRecord.decisionHistory],
     };
 
-    if (submission.stage === 'withdrawn' || submission.stage === 'rejected') {
-      await transitionSubmissionRpc({
-        p_submission_id: submission.id,
-        p_to: 'recruiter_review',
-        p_reason: 'Reactivated and approved by internal team',
-      }).catch(() => undefined);
+    setSavingVal(true);
+    try {
+      await approveSubmissionDirectRpc(submission.id, logEntry.reason);
+      await persistValidation(next, 'approved_for_submission', 'Candidate approved directly for client submission');
+    } catch (err) {
+      toast({ title: 'Could not finish approval', description: mapSupabaseError(err), tone: 'error' });
+    } finally {
+      setSavingVal(false);
     }
-
-    await persistValidation(
-      next,
-      'approved_for_submission',
-      'Candidate approved directly for client submission'
-    );
-    toast({
-      title: 'Profile Approved',
-      description: 'Candidate is approved and ready to be submitted to client.',
-      tone: 'success',
-    });
   };
 
   const handleDecisionGateTransition = async () => {
-    if (!valRecord || !pendingDecisionStage || !submission) return;
+    if (!valRecord || !pendingDecisionStage || !submission || savingVal) return;
 
     const r = valRecord.validationInterview.ratings;
     const isLowScoreApproval =
@@ -910,15 +901,19 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
       decisionHistory: [logEntry, ...valRecord.decisionHistory],
     };
 
-    if (
-      pendingDecisionStage === 'approved_for_submission' &&
-      (submission.stage === 'withdrawn' || submission.stage === 'rejected')
-    ) {
-      await transitionSubmissionRpc({
-        p_submission_id: submission.id,
-        p_to: 'recruiter_review',
-        p_reason: 'Reactivated and approved by internal team',
-      }).catch(() => undefined);
+    if (pendingDecisionStage === 'approved_for_submission') {
+      setSavingVal(true);
+      try {
+        await approveSubmissionDirectRpc(submission.id, finalReason);
+        await persistValidation(next, 'decision_gate_transition', 'Candidate approved for client submission');
+        setPendingDecisionStage(null);
+        setDecisionReasonInput('');
+      } catch (err) {
+        toast({ title: 'Could not finish approval', description: mapSupabaseError(err), tone: 'error' });
+      } finally {
+        setSavingVal(false);
+      }
+      return;
     }
 
     if (pendingDecisionStage === 'rejected' && submission.stage !== 'rejected') {
@@ -1040,6 +1035,18 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
     await queryClient.invalidateQueries({ queryKey: ['submission_clarification_cycles', submissionId] });
   };
 
+  const confirmClientShareApproval = async (candidateSubmission: Submission) => {
+    if (!candidateSubmission.is_valid) throw new Error('Invalid submissions cannot be shared with the client.');
+    try {
+      await approveSubmissionRpc(candidateSubmission.id);
+    } catch (err) {
+      if (valRecord?.overrideReason && /^(Assessment review must|Validation interview)/i.test(mapSupabaseError(err))) {
+        throw new Error('Confirm the earlier direct approval again in Step 4, then share the candidate with the client.');
+      }
+      throw err;
+    }
+  };
+
   const handleFinalSubmitToClient = async () => {
     if (!valRecord || !submission || !validationReady) return;
     if (
@@ -1065,7 +1072,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
     setSavingVal(true);
     try {
       if (!submission.shared_with_client_at) {
-        await approveSubmissionRpc(submission.id);
+        await confirmClientShareApproval(submission);
         await transitionSubmissionRpc({
           p_submission_id: submission.id,
           p_to: 'client_review',
@@ -1150,7 +1157,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
     setTransitionLoading(true);
     try {
       if (targetStage === 'client_review') {
-        await approveSubmissionRpc(submission.id);
+        await confirmClientShareApproval(submission);
       }
       await transitionSubmissionRpc({
         p_submission_id: submission.id,
@@ -3252,6 +3259,7 @@ Please join 5 minutes before scheduled time. If any reschedule is required, plea
           <Textarea
             label="Decision / Validation Notes (optional)"
             rows={3}
+            maxLength={pendingDecisionStage === 'approved_for_submission' ? 2000 : undefined}
             value={decisionReasonInput}
             onChange={(e) => setDecisionReasonInput(e.target.value)}
             placeholder="Add validation evidence, phone screen notes, or leave blank to confirm immediately..."
