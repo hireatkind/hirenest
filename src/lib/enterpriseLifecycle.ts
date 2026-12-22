@@ -1131,6 +1131,7 @@ export function isRequirementVisibleToClientOrg(
 
 export type SubscriptionStatus = 'trialing' | 'active' | 'expired' | 'past_due' | 'canceled';
 export type PlanId = 'free_trial' | 'growth' | 'scale' | 'enterprise';
+export type WorkspacePlanId = PlanId | 'community';
 export type BillingCycle = 'monthly' | 'annual';
 export type ReminderMilestone = '10d' | '8d' | '5d' | '2d' | '1d';
 
@@ -1254,6 +1255,37 @@ export function computeServerTrialDaysRemaining(
   const diffDays = Math.round((utcEndDay - utcNowDay) / 86_400_000);
   // If expires later today (diffDays === 0 but nowMs < endMs), treat as 1 (Last day)
   return Math.max(1, diffDays);
+}
+
+export function getWorkspaceSubscriptionAccess(
+  subscription: {
+    planId: PlanId;
+    subscriptionStatus: SubscriptionStatus;
+    trialEndsAt: string;
+    currentPeriodEndsAt: string | null;
+  },
+  serverNow: string,
+  trialExempt = false,
+) {
+  const trialDays = computeServerTrialDaysRemaining(serverNow, subscription.trialEndsAt);
+  const paidActive = subscription.planId !== 'free_trial' && subscription.subscriptionStatus === 'active' &&
+    (subscription.currentPeriodEndsAt === null || Date.parse(subscription.currentPeriodEndsAt) > Date.parse(serverNow));
+  const trialActive = subscription.planId === 'free_trial' && trialDays > 0 &&
+    ['trialing', 'expired'].includes(subscription.subscriptionStatus);
+  const effectivePlanId: WorkspacePlanId = paidActive || trialActive || trialExempt ? subscription.planId : 'community';
+
+  return {
+    effectivePlanId,
+    daysRemaining: trialActive && !trialExempt ? trialDays : 0,
+    entitlements: {
+      canWriteRequirements: true,
+      canSubmitCandidates: true,
+      canScheduleInterviews: true,
+      canExportReports: effectivePlanId !== 'community',
+      isReadOnlyRestricted: false,
+      restrictionReason: null,
+    },
+  };
 }
 
 export function getMilestoneForDaysRemaining(daysRemaining: number): ReminderMilestone | null {

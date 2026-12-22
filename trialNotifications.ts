@@ -12,11 +12,11 @@ function trialEmailHtml(kind: "reminder" | "expired" | "extended", expiry: strin
       ? "Your trial extension is approved"
       : `Your HireNestOS trial ends in ${daysRemaining} ${daysRemaining === 1 ? "day" : "days"}`;
   const message = expired
-    ? "Your trial has ended. Your workspace data is still available in read-only mode. Choose a plan to restore full access to requirements, submissions and interviews."
+    ? "Your trial has ended and your workspace is on Community. You can still upload, submit and track candidates, and access your existing records."
     : extended
       ? "Your HireNestOS trial has been extended. You can continue working in your workspace until the new expiry below."
-      : "Your trial is almost over. Review your subscription now so your team can continue creating requirements, submitting candidates and scheduling interviews without interruption.";
-  const button = expired ? "Restore full access" : extended ? "View your subscription" : "Review subscription options";
+      : "Your trial is almost over. Your workspace will move to Community, where your team can continue uploading, submitting and tracking candidates.";
+  const button = expired ? "View Community access" : extended ? "View your subscription" : "Review subscription options";
   const label = expired ? "TRIAL EXPIRED" : extended ? "EXTENSION APPROVED" : `${daysRemaining} ${daysRemaining === 1 ? "DAY" : "DAYS"} REMAINING`;
   return `<div style="margin:0;padding:32px 12px;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#17233b">
     <div style="max-width:600px;margin:0 auto;background:#fff;border:1px solid #dce4ef;border-radius:16px;overflow:hidden">
@@ -142,7 +142,7 @@ export async function runTrialNotificationJob(sb: SupabaseClient) {
       kind === "extended"
         ? "Your HireNestOS trial extension is approved"
         : kind === "expired"
-          ? "Your HireNestOS trial has ended — restore full access"
+          ? "Your HireNestOS workspace is now on Community"
           : Number(event.payload.days_remaining) === 2
             ? "Your HireNestOS trial ends in 2 days"
             : `${Number(event.payload.days_remaining)} ${Number(event.payload.days_remaining) === 1 ? "day" : "days"} left in your HireNestOS trial`;

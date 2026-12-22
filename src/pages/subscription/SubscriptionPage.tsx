@@ -1,12 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { TrialExtensionRequests } from '../../components/domain/TrialExtensionRequests';
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   Sparkles,
   Mail,
-  Clock,
-  AlertTriangle,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -39,81 +37,41 @@ export const SubscriptionPage: React.FC = () => {
 
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [showBetaPricing, setShowBetaPricing] = useState(false);
-  const [trialInfo, setTrialInfo] = useState<{ daysRemaining: number; isExpired: boolean } | null>(null);
-  const [trialExempt, setTrialExempt] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [paid,setPaid]=useState(false);
-  const [trialError,setTrialError]=useState('');
-
   const offers=useQuery({queryKey:['own_pricing_offers',orgId],queryFn:async()=>{const {data,error}=await supabase.from('organization_pricing_offers').select('plan_id,billing_cycle,amount_inr').eq('org_id',orgId).gt('expires_at',new Date().toISOString());if(error)throw error;return data||[];}});
-  const DEFAULT_TRIAL_DAYS = 14;
-
-  useEffect(() => {
-    async function loadTrialStatus() {
-      try {
-        const subscription = await fetchSubscriptionDashboard({ accountId: orgId });
-        if (subscription.trialExempt) {
-          setTrialExempt(true);
-          setTrialInfo({ daysRemaining: 0, isExpired: false });
-          return;
-        }
-        const { data,error } = await supabase
-          .rpc('get_org_subscription',{p_org_id:orgId});
-
-        if(error)throw error;
-        if (data) {
-          setPaid(data.subscription_status==='active');
-          const now = Date.now();
-          const createdAt = new Date(data.trial_started_at).getTime();
-          const trialEnd = data.trial_ends_at
-            ? new Date(data.trial_ends_at).getTime()
-            : createdAt + DEFAULT_TRIAL_DAYS * 86_400_000;
-          const daysRemaining = Math.max(0, Math.ceil((trialEnd - now) / 86_400_000));
-          setTrialInfo({ daysRemaining, isExpired: daysRemaining === 0 });
-        } else {
-          setTrialInfo({ daysRemaining: DEFAULT_TRIAL_DAYS, isExpired: false });
-        }
-      } catch {
-        setTrialError('Could not load subscription status. Refresh to try again.');
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadTrialStatus();
-  }, [orgId]);
+  const status = useQuery({
+    queryKey: ['subscription_dashboard', orgId],
+    queryFn: () => fetchSubscriptionDashboard({ accountId: orgId }),
+  });
 
   const isVendor = role === 'vendor_admin' || role === 'vendor_recruiter';
   const isClient = role === 'client_manager' || role === 'client_member';
   const roleLabel = isVendor ? 'Vendor' : isClient ? 'Client' : 'Organisation';
 
-  const daysRemaining = trialInfo?.daysRemaining ?? DEFAULT_TRIAL_DAYS;
-  const isExpired = trialInfo?.isExpired ?? false;
-  const statusLabel = paid ? 'ACTIVE' : trialExempt ? 'FOUNDER ACCESS' : isExpired ? 'EXPIRED' : 'TRIALING';
-  const statusTone = trialExempt ? 'default' : isExpired ? 'danger' : daysRemaining <= 5 ? 'danger' : 'warning';
+  const planId = status.data?.effectivePlanId;
+  const trialExempt = Boolean(status.data?.trialExempt);
+  const isTrial = planId === 'free_trial' && !trialExempt;
+  const isCommunity = planId === 'community';
+  const daysRemaining = status.data?.daysRemaining ?? 0;
+  const planName = trialExempt ? 'Founder account' : isCommunity ? 'Community' : isTrial ? 'Free Trial'
+    : SUBSCRIPTION_PLANS.find((plan) => plan.id === planId)?.name ?? 'Unavailable';
+  const statusLabel = trialExempt ? 'FOUNDER ACCESS' : isTrial ? 'TRIALING' : planId ? 'ACTIVE' : 'UNAVAILABLE';
+  const statusTone = isTrial && daysRemaining <= 5 ? 'warning' : 'default';
 
-  if (loading) return <TableSkeleton rows={4} cols={3} />;
+  if (status.isPending) return <TableSkeleton rows={4} cols={3} />;
 
   return (
     <div className="space-y-8">
-      {trialError&&<p role="alert">{trialError}</p>}
-      {!paid&&profile?.org_id&&['vendor_admin','client_manager'].includes(profile.role)&&<TrialExtensionRequests orgId={profile.org_id}/>}
+      {status.isError && <p role="alert">Could not load subscription status. Refresh to try again.</p>}
+      {!trialExempt && status.data?.subscription.planId === 'free_trial' && profile?.org_id &&
+        ['vendor_admin', 'client_manager'].includes(profile.role) && <TrialExtensionRequests orgId={profile.org_id} />}
       <PageHeader
         title="Plans & pricing"
         description={`Explore plans for your ${roleLabel.toLowerCase()} organisation. Contact admin to activate or upgrade your subscription.`}
       />
 
-      {/* Expiry Alert */}
-      {isExpired && !trialExempt && (
-        <div className="rounded-[12px] border border-[var(--status-danger)] bg-[var(--status-danger-bg)] p-4 flex items-start gap-3">
-          <AlertTriangle className="h-5 w-5 text-[var(--status-danger)] shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="text-[14px] leading-[20px] font-semibold text-[var(--status-danger)]">
-              Trial expired: workspace is in restricted read-only state
-            </p>
-            <p className="text-[13px] leading-[20px] text-[var(--text-primary)]">
-              Contact your platform admin to activate a paid subscription and restore full access.
-            </p>
-          </div>
+      {isCommunity && (
+        <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 text-sm">
+          Your workspace is on Community. You can upload, submit and track candidates and access your existing records.
         </div>
       )}
 
@@ -122,17 +80,17 @@ export const SubscriptionPage: React.FC = () => {
         items={[
           {
             label: 'Current plan',
-            value: trialExempt ? 'Founder account' : 'Free Trial',
+            value: planName,
           },
           {
             label: 'Status',
             value: statusLabel,
-            tone: statusTone as 'default' | 'danger' | 'warning',
+            tone: statusTone,
           },
           {
             label: 'Days remaining',
-            value: trialExempt ? 'Not applicable' : isExpired ? '0 days' : `${daysRemaining} day${daysRemaining !== 1 ? 's' : ''}`,
-            tone: isExpired ? 'danger' : daysRemaining <= 5 ? 'danger' : daysRemaining <= 7 ? 'warning' : 'default',
+            value: isTrial ? `${daysRemaining} day${daysRemaining !== 1 ? 's' : ''}` : 'Not applicable',
+            tone: statusTone,
           },
           {
             label: 'Managed by',

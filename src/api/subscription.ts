@@ -314,7 +314,7 @@ export async function fetchSubscriptionNotifications(orgId: string): Promise<Exp
         organizationId: orgId,
         milestone: '1_day',
         title: 'Trial expires today',
-        message: 'Your HireNestOS trial expires today. Upgrade to Growth or Enterprise to keep your requirements active and prevent workflow interruptions.',
+        message: 'Your HireNestOS trial expires today. You can continue uploading, submitting and tracking candidates on Community.',
         urgency: 'critical',
         sentAt: new Date().toISOString(),
       });
@@ -324,7 +324,7 @@ export async function fetchSubscriptionNotifications(orgId: string): Promise<Exp
         organizationId: orgId,
         milestone: '3_days',
         title: `${sub.daysRemaining} days left in trial`,
-        message: 'Your trial period is nearing its end. Review plan options and activate your subscription to ensure uninterrupted candidate submission and interview workflows.',
+        message: 'Your trial period is nearing its end. Community access begins when the trial ends.',
         urgency: 'high',
         sentAt: new Date().toISOString(),
       });
@@ -345,7 +345,7 @@ export async function fetchSubscriptionNotifications(orgId: string): Promise<Exp
       organizationId: orgId,
       milestone: 'expired',
       title: 'Trial expired',
-      message: 'Your trial has ended. Existing requirements and candidate records are preserved. Please upgrade to unlock requirement authoring and interview scheduling.',
+      message: 'Your workspace is on Community. You can upload, submit and track candidates and access your existing records.',
       urgency: 'critical',
       sentAt: new Date().toISOString(),
     });

@@ -120,12 +120,19 @@ assert.equal(await q("select current_setting('hirenest.defer_candidate_matches',
   ([row]) => row.state === 'on',
 ), false);
 
+const [vendorTrial] = await q(`select extract(epoch from (trial_ends_at - trial_started_at))::int as seconds
+  from account_subscriptions where account_id=$1`, [vendorOrg]);
+assert.equal(vendorTrial.seconds, 14 * 86400);
+await q(`update account_subscriptions set trial_started_at=now()-interval '15 days',
+  trial_ends_at=now()-interval '1 day', subscription_status='expired' where account_id=$1`, [vendorOrg]);
 const sourced = await as(vendor, async () => {
   assert.ok((await q('select id from public.requirements where id=$1',[partnerReq])).length);
   await q('select public.acknowledge_requirement($1)',[partnerReq]);
   const candidate = await create('Vendor Candidate','vendor-candidate@test.example','9900000001');
   const result = await submit(partnerReq,candidate);
   assert.equal(result.status,'created');
+  assert.deepEqual(await q('select stage from submissions where id=$1', [result.submission_id]),
+    [{ stage: 'recruiter_review' }]);
   return { candidate, submission: result.submission_id };
 });
 
@@ -165,6 +172,7 @@ const newResumePath = sourced.candidate + '/revised.pdf';
 await q("update public.candidates set resume_path=$2, resume_hash=repeat('1',64) where id=$1",
   [sourced.candidate, oldResumePath]);
 const revisionId = await as(vendor, async () => {
+  await q("insert into storage.objects(bucket_id,name) values('resumes',$1)", [newResumePath]);
   const [revision] = await q(`select public.register_candidate_evidence_document(
     $1,$2,null,'resume',$3,'revised.pdf','application/pdf',500,repeat('2',64),
     'vendor_portal',true,'{}'::jsonb
@@ -300,6 +308,10 @@ await as(partnerVendorOnly, async () => {
   await assert.rejects(shareWithClient(), /FORBIDDEN/);
 });
 await as(admin, shareWithClient);
+await as(vendor, async () => {
+  assert.deepEqual(await q('select stage from submissions where id=$1', [sourced.submission]),
+    [{ stage: 'client_review' }]);
+});
 await as(partnerVendorOnly, async () => {
   const visible = (await hiringActivity()).candidates;
   assert.deepEqual(visible.map(candidate => candidate.id), [sourced.submission]);
@@ -367,6 +379,8 @@ await as(partnerVendorOnly, async () => {
   assert.equal((await access()).active_role, null);
   await assert.rejects(hiringActivity(), /Client workspace access/);
 });
+await q(`update account_subscriptions set trial_started_at=now(), trial_ends_at=now()+interval '14 days',
+  subscription_status='trialing' where account_id=$1`, [vendorOrg]);
 await as(admin, () => q('select public.admin_set_strategic_partner($1,true)', [vendorOrg]));
 await as(vendor, async () => {
   assert.equal((await access()).secondary_role, null);

@@ -5,6 +5,7 @@ import type {
   ReminderMilestone,
   SubscriptionPlanDefinition,
   SubscriptionStatus,
+  WorkspacePlanId,
 } from '../lib/enterpriseLifecycle';
 
 export interface AccountSubscriptionDto {
@@ -67,6 +68,7 @@ export interface PaymentReceiptDto {
 export interface SubscriptionDashboardResponse {
   serverNow: string;
   subscription: AccountSubscriptionDto;
+  effectivePlanId: WorkspacePlanId;
   daysRemaining: number;
   entitlements: SubscriptionEntitlementsDto;
   reminders: ReminderDeliveryDto[];

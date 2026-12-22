@@ -235,7 +235,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     queryKey: ['subscription_dashboard', accountId],
     queryFn: () => fetchSubscriptionDashboard({ accountId }),
     enabled: Boolean(profile?.id && !isCandidate),
+    refetchInterval: (query) => query.state.data?.effectivePlanId === 'free_trial' ? 60_000 : false,
   });
+  const hasCommunityAccess = subscriptionData?.effectivePlanId === 'community';
 
   const markReadMutation = useMutation({
     mutationFn: markNotificationRead,
@@ -832,13 +834,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         {!isCandidate &&
           role !== 'admin' &&
           subscriptionData &&
-          subscriptionData.subscription.subscriptionStatus !== 'active' && (
+          !subscriptionData.trialExempt &&
+          (hasCommunityAccess || subscriptionData.effectivePlanId === 'free_trial') && (
             <div
               className={`border-b border-[var(--border)] px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-3 text-[13px] leading-[20px] ${
-                subscriptionData.subscription.subscriptionStatus === 'expired' ||
-                subscriptionData.daysRemaining <= 1
+                !hasCommunityAccess && subscriptionData.daysRemaining <= 1
                   ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger)]'
-                  : subscriptionData.daysRemaining <= 5
+                  : !hasCommunityAccess && subscriptionData.daysRemaining <= 5
                     ? 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
               }`}
@@ -846,21 +848,20 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="flex items-center gap-2 font-medium">
                 <span
                   className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                    subscriptionData.subscription.subscriptionStatus === 'expired' ||
-                    subscriptionData.daysRemaining <= 1
+                    !hasCommunityAccess && subscriptionData.daysRemaining <= 1
                       ? 'bg-[var(--status-danger-dot)]'
-                      : subscriptionData.daysRemaining <= 5
+                      : !hasCommunityAccess && subscriptionData.daysRemaining <= 5
                         ? 'bg-[var(--status-warning-dot)]'
                         : 'bg-[#1D5FD1]'
                   }`}
                 />
-                {subscriptionData.subscription.subscriptionStatus === 'expired' ? (
+                {hasCommunityAccess ? (
                   <span>
-                    Trial expired - Workspace is in restricted read-only state. Existing data is preserved.
+                    Community plan · You can still upload, submit and track candidates.
                   </span>
                 ) : subscriptionData.daysRemaining === 1 ? (
                   <span>
-                    Last day of trial: Your HireNestOS trial expires today. Upgrade now to avoid write restrictions.
+                    Last day of trial. Your workspace moves to Community when the trial ends.
                   </span>
                 ) : (
                   <span>
@@ -871,7 +872,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </span>
                     {subscriptionData.daysRemaining <= 7 && subscriptionData.reminders[0]
                       ? ` · ${subscriptionData.reminders[0].message}`
-                      : ' · Review plans and upgrade for uninterrupted access.'}
+                      : ' · Community access continues after the trial.'}
                   </span>
                 )}
               </div>
@@ -886,7 +887,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#1D5FD1] px-2.5 py-1 text-[12px] leading-[16px] font-medium text-white hover:bg-[#174DB0] transition-colors shrink-0"
               >
                 <CreditCard className="h-3 w-3" />
-                <span>Purchase Plan / Upgrade Now</span>
+                <span>View plans</span>
               </Link>
             </div>
           )}

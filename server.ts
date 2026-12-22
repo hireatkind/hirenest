@@ -25,7 +25,7 @@ import {
   SUBSCRIPTION_PLANS,
   computePlanPricingWithTax,
   computeRequirementFingerprint,
-  computeServerTrialDaysRemaining,
+  getWorkspaceSubscriptionAccess,
   detectDuplicateRequirementGroups,
   evaluateRequirementAccess,
   formatBudgetDisplay,
@@ -1038,83 +1038,30 @@ async function saveSubscriptionToDb(sub: AccountSubscriptionRecord): Promise<voi
 }
 
 /**
- * Evaluates authoritative server-side subscription state, transitions expired trials,
+ * Resolves current workspace access from billing dates and status,
  * and runs idempotent milestone reminder evaluation (`10d`, `8d`, `5d`, `2d`, `1d`).
  */
 export async function evaluateAccountSubscriptionLifecycle(
   accountId: string,
   accountName?: string,
   referenceServerNowIso?: string
-): Promise<{
-  subscription: AccountSubscriptionRecord;
-  serverNow: string;
-  daysRemaining: number;
-  entitlements: {
-    canWriteRequirements: boolean;
-    canSubmitCandidates: boolean;
-    canScheduleInterviews: boolean;
-    canExportReports: boolean;
-    isReadOnlyRestricted: boolean;
-    restrictionReason: string | null;
-  };
-  newlyTriggeredReminders: ReminderDeliveryRecord[];
-}> {
+) {
   const serverNow = referenceServerNowIso || new Date().toISOString();
-  const sub = await ensureAccountSubscription(accountId, accountName);
+  const storedSubscription = await ensureAccountSubscription(accountId, accountName);
+  const access = getWorkspaceSubscriptionAccess(storedSubscription, serverNow);
+  const sub: AccountSubscriptionRecord = storedSubscription.planId === 'free_trial'
+    ? { ...storedSubscription, subscriptionStatus: access.effectivePlanId === 'community' ? 'expired' : 'trialing' }
+    : storedSubscription;
+  if (storedSubscription.subscriptionStatus === 'trialing' && sub.subscriptionStatus === 'expired') {
+    await getSupabaseAdmin()?.from('account_subscriptions')
+      .update({ subscription_status: 'expired', updated_at: serverNow })
+      .eq('account_id', accountId)
+      .eq('plan_id', 'free_trial')
+      .eq('subscription_status', 'trialing')
+      .lte('trial_ends_at', serverNow);
+  }
   const newlyTriggeredReminders: ReminderDeliveryRecord[] = [];
-
-  if (sub.subscriptionStatus === 'active') {
-    return {
-      subscription: sub,
-      serverNow,
-      daysRemaining: 0,
-      entitlements: {
-        canWriteRequirements: true,
-        canSubmitCandidates: true,
-        canScheduleInterviews: true,
-        canExportReports: true,
-        isReadOnlyRestricted: false,
-        restrictionReason: null,
-      },
-      newlyTriggeredReminders,
-    };
-  }
-
-  const nowMs = Date.parse(serverNow);
-  const endMs = Date.parse(sub.trialEndsAt);
-
-  // Expiry enforcement: transition trialing -> expired when serverNow >= trialEndsAt
-  if (nowMs >= endMs) {
-    if (sub.subscriptionStatus !== 'expired') {
-      sub.subscriptionStatus = 'expired';
-      sub.updatedAt = serverNow;
-      await saveSubscriptionToDb(sub);
-    }
-    return {
-      subscription: sub,
-      serverNow,
-      daysRemaining: 0,
-      entitlements: {
-        canWriteRequirements: false,
-        canSubmitCandidates: false,
-        canScheduleInterviews: false,
-        canExportReports: false,
-        isReadOnlyRestricted: true,
-        restrictionReason:
-          'Your trial period has expired. Existing workspace data is preserved in read-only mode. Upgrade to a paid plan to restore full write access.',
-      },
-      newlyTriggeredReminders,
-    };
-  }
-
-  // Account is within active trial window
-  if (sub.subscriptionStatus === 'expired') {
-    sub.subscriptionStatus = 'trialing';
-    sub.updatedAt = serverNow;
-  }
-
-  const daysRemaining = computeServerTrialDaysRemaining(serverNow, sub.trialEndsAt);
-  const milestone = getMilestoneForDaysRemaining(daysRemaining);
+  const milestone = getMilestoneForDaysRemaining(access.daysRemaining);
 
   if (milestone) {
     const endDateKey = sub.trialEndsAt.slice(0, 10);
@@ -1145,15 +1092,7 @@ export async function evaluateAccountSubscriptionLifecycle(
   return {
     subscription: sub,
     serverNow,
-    daysRemaining,
-    entitlements: {
-      canWriteRequirements: true,
-      canSubmitCandidates: true,
-      canScheduleInterviews: true,
-      canExportReports: true,
-      isReadOnlyRestricted: false,
-      restrictionReason: null,
-    },
+    ...access,
     newlyTriggeredReminders,
   };
 }
@@ -1641,19 +1580,12 @@ async function evaluateAccountForCaller(ctx: {
       .maybeSingle();
     if (data) {
       const subscription = await ensureAccountSubscription(ctx.accountId, ctx.accountName);
+      const serverNow = new Date().toISOString();
       return {
         subscription: { ...subscription, subscriptionStatus: 'active' as const },
-        serverNow: new Date().toISOString(),
-        daysRemaining: 0,
+        serverNow,
+        ...getWorkspaceSubscriptionAccess(subscription, serverNow, true),
         trialExempt: true,
-        entitlements: {
-          canWriteRequirements: true,
-          canSubmitCandidates: true,
-          canScheduleInterviews: true,
-          canExportReports: true,
-          isReadOnlyRestricted: false,
-          restrictionReason: null,
-        },
         newlyTriggeredReminders: [],
       };
     }
@@ -3019,23 +2951,35 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     next();
   });
 
+  async function readSubscriptionWithCaller(req: express.Request, accountId: string) {
+    const token = req.headers.authorization!.slice(7);
+    const caller = createClient(process.env.VITE_SUPABASE_URL!, process.env.VITE_SUPABASE_ANON_KEY!, {
+      global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false },
+    });
+    const [{ data: exempt }, { data, error }] = await Promise.all([
+      caller.rpc('my_account_trial_exempt'),
+      caller.rpc('get_org_subscription', { p_org_id: accountId }),
+    ]);
+    if (error || !data) return null;
+    const subscription = dbRowToSubscription(data);
+    const serverNow = data.server_now as string;
+    const access = getWorkspaceSubscriptionAccess(subscription, serverNow, Boolean(exempt));
+    if (exempt) subscription.subscriptionStatus = 'active';
+    else if (subscription.planId === 'free_trial') {
+      subscription.subscriptionStatus = access.effectivePlanId === 'community' ? 'expired' : 'trialing';
+    }
+    return { serverNow, subscription, ...access, trialExempt: Boolean(exempt) };
+  }
+
   // 1. Get authoritative subscription status, server-computed days remaining, reminders, and receipts
   app.get('/api/subscriptions/status', async (req, res) => {
     const ctx = await resolveAccountContext(req);
     // Read via the caller's JWT when administrative server credentials are absent.
     // Never invent a fresh local trial for an existing organisation.
     if(!getSupabaseAdmin()){
-      const token=req.headers.authorization!.slice(7);
-      const caller=createClient(process.env.VITE_SUPABASE_URL!,process.env.VITE_SUPABASE_ANON_KEY!,{global:{headers:{Authorization:`Bearer ${token}`}},auth:{persistSession:false}});
-      const {data:exempt}=await caller.rpc('my_account_trial_exempt');
-      const {data,error}=await caller.rpc('get_org_subscription',{p_org_id:ctx.accountId});
-      if(error||!data){res.status(503).json({error:'Organisation subscription is unavailable.'});return;}
-      const sub=dbRowToSubscription(data);
-      const daysRemaining=computeServerTrialDaysRemaining(data.server_now,sub.trialEndsAt);
-      const restricted=!exempt&&sub.subscriptionStatus!=='active'&&daysRemaining===0;
-      if(exempt)sub.subscriptionStatus='active';
-      if(restricted)sub.subscriptionStatus='expired';
-      res.json({serverNow:data.server_now,subscription:sub,daysRemaining,trialExempt:Boolean(exempt),entitlements:{canWriteRequirements:!restricted,canSubmitCandidates:!restricted,canScheduleInterviews:!restricted,canExportReports:!restricted,isReadOnlyRestricted:restricted,restrictionReason:restricted?'Your trial has expired. Upgrade to restore write access.':null},reminders:[],receipts:[],plans:SUBSCRIPTION_PLANS});
+      const evaluated = await readSubscriptionWithCaller(req, ctx.accountId);
+      if (!evaluated) { res.status(503).json({ error: 'Organisation subscription is unavailable.' }); return; }
+      res.json({ ...evaluated, reminders: [], receipts: [], plans: SUBSCRIPTION_PLANS });
       return;
     }
     const evaluated = await evaluateAccountForCaller(ctx);
@@ -3049,6 +2993,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     res.json({
       serverNow: evaluated.serverNow,
       subscription: evaluated.subscription,
+      effectivePlanId: evaluated.effectivePlanId,
       daysRemaining: evaluated.daysRemaining,
       entitlements: evaluated.entitlements,
       trialExempt: 'trialExempt' in evaluated ? evaluated.trialExempt : false,
@@ -3241,16 +3186,15 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
   app.post('/api/subscriptions/enforce', async (req, res) => {
     const ctx = await resolveAccountContext(req);
     const { action = 'write_action' } = req.body as { action?: string };
-    const evaluated = await evaluateAccountForCaller(ctx);
+    const evaluated = getSupabaseAdmin() ? await evaluateAccountForCaller(ctx) : await readSubscriptionWithCaller(req, ctx.accountId);
+    if (!evaluated) { res.status(503).json({ error: 'Organisation subscription is unavailable.' }); return; }
 
-    if (evaluated.entitlements.isReadOnlyRestricted) {
+    if (action === 'export_reports' && !evaluated.entitlements.canExportReports) {
       res.status(402).json({
         allowed: false,
         action,
         subscriptionStatus: evaluated.subscription.subscriptionStatus,
-        error:
-          evaluated.entitlements.restrictionReason ||
-          'Subscription expired. Upgrade to a paid plan to perform this action.',
+        error: 'Report exports require a trial or paid plan.',
       });
       return;
     }
@@ -3259,7 +3203,7 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       allowed: true,
       action,
       subscriptionStatus: evaluated.subscription.subscriptionStatus,
-      planId: evaluated.subscription.planId,
+      planId: evaluated.effectivePlanId,
     });
   });
 
@@ -3291,14 +3235,15 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
       const stored = enterpriseStore.subscriptions[orgId];
       if (stored) sub = stored;
     }
+    const effectivePlanId = sub ? getWorkspaceSubscriptionAccess(sub, new Date().toISOString()).effectivePlanId : 'free_trial';
     res.json({
       ok: true,
       orgId,
       subscription: sub,
-      planId: sub?.planId || 'free_trial',
-      planName: sub?.planId && sub.planId !== 'free_trial'
-        ? (SUBSCRIPTION_PLANS.find((p) => p.id === sub.planId)?.name || sub.planId)
-        : 'Free Trial',
+      planId: effectivePlanId,
+      planName: effectivePlanId === 'community' ? 'Community' : effectivePlanId === 'free_trial'
+        ? 'Free Trial'
+        : SUBSCRIPTION_PLANS.find((p) => p.id === effectivePlanId)?.name || effectivePlanId,
       subscriptionStatus: sub?.subscriptionStatus || 'trialing',
     });
   });
