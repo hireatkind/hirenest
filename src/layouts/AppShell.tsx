@@ -371,6 +371,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               : []),
             { label: 'Candidates', to: '/vendor/candidates', icon: Users },
             { label: 'Match requirements', to: '/vendor/matches', icon: Sparkles },
+            { label: 'Vendor collaboration', to: '/vendor/collaboration', icon: Users },
             { label: 'Submissions', to: '/vendor/submissions', icon: GitPullRequest },
             { label: 'Interviews', to: '/vendor/interviews', icon: Calendar },
             { label: 'Offers', to: '/vendor/offers', icon: ClipboardCheck },

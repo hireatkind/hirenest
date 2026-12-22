@@ -186,6 +186,88 @@ assert.equal((await q('select resume_path from candidates where id=$1', [sourced
 await as(admin, () => q("select public.review_candidate_evidence_document($1,'accepted','evidence_uploaded','Revised resume reviewed')", [revisionId]));
 assert.equal((await q('select resume_path from candidates where id=$1', [sourced.candidate]))[0].resume_path, newResumePath);
 
+const collaborationId = await as(vendor, async () => {
+  const [optionsRow] = await q("select public.vendor_collaboration_options('Vendor Candidate','Data Engineer') as options");
+  assert.ok(optionsRow.options.candidates.some(candidate => candidate.id === sourced.candidate));
+  assert.ok(optionsRow.options.requirements.some(requirement => requirement.id === partnerReq));
+  const [proposal] = await q('select public.propose_vendor_collaboration($1,$2) as id', [sourced.candidate, partnerReq]);
+  await assert.rejects(q('select public.propose_vendor_collaboration($1,$2)', [sourced.candidate, partnerReq]), /already exists/);
+  return proposal.id;
+});
+const collaborationAction = (action, reference = null, date = null) => q(
+  'select public.update_vendor_collaboration($1,$2,$3,$4)', [collaborationId, action, reference, date],
+);
+const collaborationProfile = async () => (await q('select public.get_vendor_collaboration_profile($1) as profile', [collaborationId]))[0].profile;
+const collaborationResume = async () => (await q('select public.get_vendor_collaboration_resume_path($1) as path', [collaborationId]))[0].path;
+await as(partnerVendorOnly, async () => {
+  const [row] = await q('select public.list_vendor_collaborations(true) as proposals');
+  assert.equal(row.proposals.length, 1);
+  assert.equal(row.proposals[0].id, collaborationId);
+  assert.equal(row.proposals[0].owned_candidate_name, null);
+  for (const privateValue of ['Vendor Candidate', sourced.candidate, newResumePath]) {
+    assert.ok(!JSON.stringify(row.proposals).includes(privateValue));
+  }
+  assert.equal(await collaborationProfile(), null);
+  assert.equal(await collaborationResume(), null);
+  await collaborationAction('request_access');
+  await assert.rejects(collaborationAction('record_consent', 'Unauthorized record', '2026-01-01'), /Candidate owner access required/);
+  await assert.rejects(collaborationAction('approve_access'), /Candidate owner access required/);
+});
+await as(vendor, async () => {
+  await assert.rejects(collaborationAction('approve_access'), /Record candidate consent/);
+  await assert.rejects(collaborationAction('record_consent'), /date and evidence reference/);
+  await collaborationAction('record_consent', 'Written consent reference', '2026-01-01');
+});
+await as(partnerVendorOnly, async () => {
+  assert.equal(await collaborationProfile(), null);
+  assert.equal(await collaborationResume(), null);
+});
+await as(vendor, () => collaborationAction('approve_access'));
+await as(partnerVendorOnly, async () => {
+  assert.equal((await collaborationProfile()).full_name, 'Vendor Candidate');
+  assert.equal(await collaborationResume(), newResumePath);
+  assert.deepEqual(await q('select id from candidates where id=$1', [sourced.candidate]), []);
+  assert.deepEqual(await q('select name from storage.objects where name=$1', [newResumePath]), []);
+});
+await as(vendor, () => assert.rejects(
+  q('select * from private.vendor_collaborations where id=$1', [collaborationId]), /permission denied/,
+));
+await as(clientOnly, async () => {
+  assert.equal(await collaborationProfile(), null);
+  assert.equal(await collaborationResume(), null);
+});
+const unrelatedOrg = crypto.randomUUID();
+const unrelatedVendor = crypto.randomUUID();
+await q(`insert into organizations (id,name,type,status,domain,staffing_capabilities,engagement_models)
+  values($1,'Unrelated agency','vendor','approved','unrelated.example',array['Non-IT'],array['FTE'])`, [unrelatedOrg]);
+await q("insert into auth.users(id,email) values($1,'team@unrelated.example')", [unrelatedVendor]);
+await q("update profiles set role='vendor_admin',status='active',org_id=$2 where id=$1", [unrelatedVendor, unrelatedOrg]);
+await as(unrelatedVendor, async () => {
+  assert.deepEqual((await q('select public.list_vendor_collaborations(true) as proposals'))[0].proposals, []);
+  assert.equal(await collaborationProfile(), null);
+  assert.equal(await collaborationResume(), null);
+  await assert.rejects(collaborationAction('request_access'), /Collaboration unavailable/);
+});
+await q('update candidates set resume_path=$2, resume_hash=repeat($3,64) where id=$1',
+  [sourced.candidate, sourced.candidate + '/new-version.pdf', '3']);
+await as(partnerVendorOnly, async () => {
+  assert.equal((await collaborationProfile()).resume_available, false);
+  assert.equal(await collaborationResume(), null);
+});
+await q('update candidates set resume_path=$2, resume_hash=repeat($3,64) where id=$1', [sourced.candidate, newResumePath, '2']);
+await q(`insert into privacy_acknowledgements (id, subject_ref, action) values ('vendor-collab-withdrawal', $1, 'withdrawn')`,
+  ['cand_' + sourced.candidate]);
+await as(partnerVendorOnly, async () => {
+  assert.equal(await collaborationProfile(), null);
+  assert.equal(await collaborationResume(), null);
+});
+await q("delete from privacy_acknowledgements where id='vendor-collab-withdrawal'");
+await as(vendor, () => collaborationAction('close'));
+await as(partnerVendorOnly, async () => {
+  assert.equal(await collaborationProfile(), null);
+  assert.equal(await collaborationResume(), null);
+});
+
 const importingRecruiter = crypto.randomUUID();
 await q('insert into auth.users(id,email) values($1,$2)', [importingRecruiter, 'importer@test.example']);
 await q("update profiles set role='recruiter', status='active', org_id=(select id from organizations where type='internal') where id=$1", [importingRecruiter]);
@@ -402,7 +484,7 @@ await as(admin, async () => {
   await q("select public.set_requirement_status($1,'closed')", [targetReq]);
   assert.equal((await q('select status from requirements where id=$1', [targetReq]))[0].status, 'closed');
 });
-console.log('PASS direct approval and guarded client sharing, strategic partner publication, tenant isolation, role switching and revocation');
+console.log('PASS masked vendor collaboration, consent and owner approval, guarded client sharing, tenant isolation and role switching');
 } finally {
   await db.close();
 }

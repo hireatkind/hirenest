@@ -2706,6 +2706,50 @@ Extracted text snippet: ${extractedText.slice(0, 12000)}`,
     }
   });
 
+  app.get('/api/vendor/collaboration/:id/resume', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const auth = await authenticateStaffingCaller(req, { strict: true });
+    if (!auth.ok) { res.status(401).json({ error: 'Sign in to download this résumé.' }); return; }
+    if (!['vendor_admin', 'vendor_recruiter'].includes(auth.role) || !auth.orgId) {
+      res.status(403).json({ error: 'Vendor workspace access required.' }); return;
+    }
+    const id = req.params.id;
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+      res.status(404).json({ error: 'Collaboration unavailable.' }); return;
+    }
+    const admin = getSupabaseAdmin();
+    if (!admin) { res.status(503).json({ error: 'Résumé downloads are unavailable.' }); return; }
+    const caller = createClient(process.env.VITE_SUPABASE_URL!, process.env.VITE_SUPABASE_ANON_KEY!, {
+      global: { headers: { Authorization: req.headers.authorization! } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    try {
+      const { data: path, error } = await caller.rpc('get_vendor_collaboration_resume_path', { p_id: id });
+      if (error) throw error;
+      const extension = typeof path === 'string' ? path.match(/\.(pdf|docx?)$/i)?.[1]?.toLowerCase() : undefined;
+      if (!path || !extension || path.split('/').some((part: string) => !part || part === '.' || part === '..')) {
+        res.status(404).json({ error: 'No approved résumé is available for this collaboration.' }); return;
+      }
+      const { data: file, error: downloadError } = await admin.storage.from('resumes').download(path);
+      if (downloadError || !file) {
+        res.status(404).json({ error: 'The approved résumé file is unavailable.' }); return;
+      }
+      const current = await caller.rpc('get_vendor_collaboration_resume_path', { p_id: id });
+      if (current.error || current.data !== path) {
+        res.status(403).json({ error: 'Résumé access is no longer approved.' }); return;
+      }
+      await appendPrivacyAuditEvent({
+        actorRef: auth.userId, actorRole: auth.role, tenantId: auth.orgId,
+        action: 'resume_accessed', resourceType: 'candidate_resume', resourceRef: id,
+        purpose: 'Downloaded a résumé through approved vendor collaboration', outcome: 'allowed',
+      });
+      res.set('X-Content-Type-Options', 'nosniff').attachment(`candidate-resume.${extension}`)
+        .type('application/octet-stream').send(Buffer.from(await file.arrayBuffer()));
+    } catch {
+      res.status(500).json({ error: 'Could not download the résumé.' });
+    }
+  });
+
   // Exact shared-submission evidence. Admin preview uses the selected client scope.
   app.get('/api/client/submissions/:id/fitment', requireSharedClientSubmission, async (_req, res) => {
     const { caller, submission } = res.locals.sharedClientSubmission as {
