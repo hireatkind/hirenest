@@ -41,6 +41,7 @@ import { RecruiterHome } from './pages/admin/BdmDashboardPage';
 import { UserTeamManagementPage } from './pages/admin/UserTeamManagementPage';
 import { VendorTeamPage } from './pages/vendor/VendorTeamPage';
 import { VendorHiringPage } from './pages/vendor/VendorHiringPage';
+import { CandidatePromptSearchPage } from './pages/shared/CandidatePromptSearchPage';
 import { MyAccessPage } from './pages/shared/MyAccessPage';
 import { CeoDashboardPage, CfoDashboardPage } from './pages/admin/ExecutiveDashboards';
 
@@ -242,6 +243,7 @@ function AppRoutes() {
         <Route path="acknowledged-requirements" element={<AcknowledgedRequirementsPage />} />
         <Route path="requirements/:id" element={<HqRequirementDetailPage />} />
         <Route path="candidates" element={<HqCandidatesListPage />} />
+        <Route path="candidates/search" element={<CandidatePromptSearchPage workspace="admin" />} />
         <Route path="candidates/:id" element={<HqCandidateDetailPage />} />
         <Route path="submissions" element={<HqSubmissionsPage />} />
         <Route path="submissions/:id" element={<HqSubmissionsPage />} />
@@ -283,6 +285,7 @@ function AppRoutes() {
         <Route path="requirements" element={<HqRequirementsListPage />} />
         <Route path="requirements/:id" element={<HqRequirementDetailPage />} />
         <Route path="candidates" element={<HqCandidatesListPage />} />
+        <Route path="candidates/search" element={<CandidatePromptSearchPage workspace="recruiter" />} />
         <Route path="candidates/:id" element={<HqCandidateDetailPage />} />
         <Route path="submissions" element={<HqSubmissionsPage />} />
         <Route path="submissions/:id" element={<HqSubmissionsPage />} />
@@ -341,6 +344,7 @@ function AppRoutes() {
         <Route path="hiring" element={<VendorHiringPage />} />
         <Route path="requirements/:id" element={<VendorRequirementDetailPage />} />
         <Route path="candidates" element={<VendorCandidatePoolPage />} />
+        <Route path="candidates/search" element={<CandidatePromptSearchPage workspace="vendor" />} />
         <Route path="candidates/:id" element={<VendorCandidateDetailPage />} />
         <Route path="matches" element={<VendorMatchIntelligencePage />} />
         <Route path="submissions" element={<VendorSubmissionsPage />} />

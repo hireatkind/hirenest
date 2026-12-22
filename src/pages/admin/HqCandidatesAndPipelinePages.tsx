@@ -160,7 +160,10 @@ export const HqCandidatesListPage: React.FC = () => {
         title="Candidates"
         description="Talent pool with resume auto-parsing, original source attribution, current vendor association, and masked PII in list views."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => navigate(`${prefix}/candidates/search`)}>
+              Prompt search
+            </Button>
             <Button
               variant="secondary"
               onClick={() => {

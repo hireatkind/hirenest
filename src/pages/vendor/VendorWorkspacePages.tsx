@@ -1728,7 +1728,8 @@ export const VendorCandidatePoolPage: React.FC = () => {
         title="Candidate pool"
         description="Manage candidates owned by your agency. Resume auto-parsing and SHA-256 deduplication run automatically on upload."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => navigate('/vendor/candidates/search')}>Prompt search</Button>
             <Button
               variant="secondary"
               onClick={() => {

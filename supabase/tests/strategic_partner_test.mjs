@@ -402,7 +402,32 @@ await as(admin, async () => {
   await q("select public.set_requirement_status($1,'closed')", [targetReq]);
   assert.equal((await q('select status from requirements where id=$1', [targetReq]))[0].status, 'closed');
 });
-console.log('PASS direct approval and guarded client sharing, strategic partner publication, tenant isolation, role switching and revocation');
+await q(`update candidates set current_title='C# Developer', skills=array['.NET','C#'],
+  location='Bangalore, India', total_experience_years=6, summary='Built data pipelines for fintech'
+  where id=$1`, [sourced.candidate]);
+await q(`update candidates set current_title='C# Developer', location='Bengaluru', total_experience_years=8
+  where id=$1`, [otherCandidate]);
+const promptSearch = async (keywords = ['csharp', 'dotnet', 'pipeline'], city = 'Bengaluru', min = 5, max = 10,
+  engagement = null, immediate = false) => (await q('select public.search_candidate_prompts($1,$2,$3,$4,$5,$6) as hits',
+  [keywords, city, min, max, engagement, immediate]))[0].hits;
+await as(admin, async () => {
+  const hits = await promptSearch();
+  assert.deepEqual(hits.map(({ id }) => id), [sourced.candidate, otherCandidate]);
+  assert.deepEqual(hits[0].matched_terms, ['csharp', 'dotnet', 'pipeline']);
+  assert.ok(!Object.hasOwn(hits[0], 'resume_path') && !Object.hasOwn(hits[0], 'email'));
+  assert.deepEqual(await promptSearch(['csharp'], 'Mumbai'), []);
+  assert.deepEqual(await promptSearch(['csharp'], 'Bangalore', 9), []);
+});
+await as(vendor, async () => {
+  assert.deepEqual((await promptSearch()).map(({ id }) => id), [sourced.candidate]);
+  assert.deepEqual((await promptSearch(['csharp'], 'Bangalore', 5, 7, 'FTE', true)).map(({ id }) => id),
+    [sourced.candidate]);
+});
+await as(clientOnly, async () => assert.rejects(promptSearch(), /Candidate sourcing access required/));
+await q(`insert into privacy_acknowledgements (id, subject_ref, action) values ('prompt-search-withdrawal', $1, 'withdrawn')`,
+  ['cand_' + sourced.candidate]);
+await as(vendor, async () => assert.deepEqual(await promptSearch(), []));
+console.log('PASS prompt ranking, candidate scope and withdrawal, guarded client sharing, strategic partner access and role switching');
 } finally {
   await db.close();
 }
