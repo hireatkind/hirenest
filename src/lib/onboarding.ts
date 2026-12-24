@@ -1,4 +1,4 @@
-export type RegistrationKind = "candidate" | "client" | "vendor";
+export type RegistrationKind = "candidate" | "client" | "vendor" | "independent_recruiter";
 export const NOTICE_OPTIONS = [
   { value: "immediate", label: "Immediate Joiner" },
   { value: "15_30", label: "15–30 Days" },
@@ -117,6 +117,9 @@ export function validateOnboarding(
   if (kind === "candidate") {
     if (!d.location.trim()) throw new Error("Current location is required.");
     validateCandidateEmployment(d);
+  } else if (kind === "independent_recruiter") {
+    if (!d.staffing_capabilities.length || !d.engagement_models.length || d.staffing_capabilities.some((v)=>!['IT','Non-IT'].includes(v)) || d.engagement_models.some((v)=>!['FTE','C2C','C2H'].includes(v)))
+      throw new Error("Select at least one sector and one engagement model.");
   } else {
     if (
       !d.designation.trim() ||

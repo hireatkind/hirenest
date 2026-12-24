@@ -34,7 +34,7 @@ import {
   type DeltaItem,
 } from '../../components/ui/DashboardKit';
 import { EmptyState } from '../../components/ui/kit';
-import { fetchAdminDashboardSummary } from '../../api/admin';
+import { fetchAdminDashboardSummary, fetchAdminRegistrationCounts } from '../../api/admin';
 import { fetchRequirements } from '../../api/requirements';
 import { fetchSubmissions } from '../../api/submissions';
 import { fetchCandidates } from '../../api/candidates';
@@ -49,6 +49,12 @@ export const CeoDashboardPage: React.FC = () => {
   const { data: summary } = useQuery({
     queryKey: ['admin_dashboard_summary'],
     queryFn: fetchAdminDashboardSummary,
+    staleTime: 30_000,
+  });
+
+  const { data: registrationCounts } = useQuery({
+    queryKey: ['admin_registration_counts'],
+    queryFn: fetchAdminRegistrationCounts,
     staleTime: 30_000,
   });
 
@@ -156,6 +162,24 @@ export const CeoDashboardPage: React.FC = () => {
         <KpiCard label="Fulfillment rate" value={`${fulfillmentRate}%`} icon={<TrendingUp className="w-4 h-4" />} />
         <KpiCard label="Conversion rate" value={`${conversionRate}%`} icon={<ArrowUpRight className="w-4 h-4" />} />
       </KpiRow>
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold text-[var(--text-secondary)]">Registered accounts · approval status</h2>
+        <KpiRow>
+          <KpiCard label="Clients registered" value={registrationCounts?.clients?.registered ?? '—'} icon={<Building2 className="w-4 h-4" />} onClick={() => navigate('/admin/approvals')} />
+          <KpiCard label="Vendors registered" value={registrationCounts?.vendors?.registered ?? '—'} icon={<Users className="w-4 h-4" />} onClick={() => navigate('/admin/approvals')} />
+          <KpiCard label="Direct candidates" value={registrationCounts?.direct_candidates?.registered ?? '—'} icon={<Users className="w-4 h-4" />} onClick={() => navigate('/admin/approvals')} />
+          <KpiCard label="Independent recruiters" value={registrationCounts?.independent_recruiters?.registered ?? '—'} icon={<Users className="w-4 h-4" />} onClick={() => navigate('/admin/approvals')} />
+        </KpiRow>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[var(--text-tertiary)] sm:grid-cols-4">
+          {([
+            ['Clients', registrationCounts?.clients],
+            ['Vendors', registrationCounts?.vendors],
+            ['Direct candidates', registrationCounts?.direct_candidates],
+            ['Independent recruiters', registrationCounts?.independent_recruiters],
+          ] as const).map(([label, count]) => <p key={label}>{label}: {count?.verified ?? 0} verified · {count?.pending ?? 0} pending · {count?.rejected ?? 0} rejected</p>)}
+        </div>
+      </section>
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

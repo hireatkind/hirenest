@@ -64,7 +64,15 @@ export function OnboardingFields({
   );
   return (
     <div className="space-y-4">
-      {!employmentOnly && (
+      {!employmentOnly && kind === "independent_recruiter" && (
+        <div className="space-y-4">
+          {input("phone", "Mobile number", "tel")}
+          <p className="text-xs text-[var(--text-secondary)]">Choose the requirement types you can source. HireNest approval is required before you can access shared requirements.</p>
+          {checks("staffing_capabilities", "Requirement sectors", ["IT", "Non-IT"])}
+          {checks("engagement_models", "Engagement models", ["FTE", "C2C", "C2H"])}
+        </div>
+      )}
+      {!employmentOnly && kind !== "independent_recruiter" && (
         <div className="grid gap-4 sm:grid-cols-2">
           {input("phone", "Mobile number", "tel")}
           {input(
@@ -83,7 +91,7 @@ export function OnboardingFields({
           )}
         </div>
       )}
-      {kind === "candidate" ? (
+      {kind === "independent_recruiter" ? null : kind === "candidate" ? (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             {input("current_company", "Current / last company (if applicable)")}

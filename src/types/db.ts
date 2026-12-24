@@ -624,6 +624,14 @@ export interface AdminDashboardSummary {
   [key: string]: unknown;
 }
 
+export interface AdminRegistrationCount {
+  registered: number;
+  verified: number;
+  pending: number;
+  rejected: number;
+}
+export type AdminRegistrationCounts = Partial<Record<'clients' | 'vendors' | 'direct_candidates' | 'independent_recruiters', AdminRegistrationCount>>;
+
 // 5.4 All 25 RPCs Contract
 export interface DatabaseRpcContract {
   admin_assign_user: {

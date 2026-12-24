@@ -419,7 +419,7 @@ const signUpSchema = z.object({
   full_name: z.string().min(2, 'Full name is required'),
   email: z.string().email('Enter a valid email address'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
-  signup_intent: z.enum(['candidate', 'vendor', 'client']),
+  signup_intent: z.enum(['candidate', 'vendor', 'client', 'independent_recruiter']),
   company_name: z.string().optional(),
 });
 
@@ -445,7 +445,7 @@ export const SignUpPage: React.FC = () => {
       full_name: '',
       email: '',
       password: '',
-      signup_intent: (['candidate', 'vendor', 'client'].includes(searchParams.get('intent') || '') ? searchParams.get('intent') as 'candidate' | 'vendor' | 'client' : 'candidate'),
+      signup_intent: (['candidate', 'vendor', 'client', 'independent_recruiter'].includes(searchParams.get('intent') || '') ? searchParams.get('intent') as SignUpValues['signup_intent'] : 'candidate'),
       company_name: '',
     },
   });
@@ -457,11 +457,13 @@ export const SignUpPage: React.FC = () => {
     setSignUpError(null);
     try {
       validateOnboarding(details, values.signup_intent);
-      if (values.signup_intent !== 'candidate' && !values.company_name?.trim()) throw new Error('Company name is required.');
+      if (values.signup_intent !== 'candidate' && values.signup_intent !== 'independent_recruiter' && !values.company_name?.trim()) throw new Error('Company name is required.');
       const cleanEmail = values.email.trim();
       const companyName =
         values.signup_intent === 'vendor' || values.signup_intent === 'client'
           ? values.company_name?.trim() || null
+          : values.signup_intent === 'independent_recruiter'
+            ? values.company_name?.trim() || `Independent Recruiter - ${values.full_name.trim()}`
           : null;
 
       let userId: string | null = null;
@@ -558,7 +560,7 @@ export const SignUpPage: React.FC = () => {
           Create account
         </h1>
         <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
-          Register as a candidate, staffing vendor, or hiring company.
+          Register as a candidate, staffing vendor, independent recruiter, or hiring company.
         </p>
       </div>
 
@@ -591,6 +593,7 @@ export const SignUpPage: React.FC = () => {
           options={[
             { value: 'candidate', label: 'Candidate (Direct applicant - instant access)' },
             { value: 'vendor', label: 'Vendor agency (requires HQ approval)' },
+            { value: 'independent_recruiter', label: 'Independent recruiter (requires HQ approval)' },
             { value: 'client', label: 'Hiring company / Client (requires HQ approval)' },
           ]}
         />
@@ -611,6 +614,7 @@ export const SignUpPage: React.FC = () => {
 
         <OnboardingFields kind={intent} value={details} onChange={setDetails} />
         {intent === 'vendor' && <p className="text-[12px] text-[var(--text-secondary)]">Register as the authorised agency representative. HQ assigns Vendor Agency Admin access after verification.</p>}
+        {intent === 'independent_recruiter' && <p className="text-[12px] text-[var(--text-secondary)]">After HQ approval, you’ll get a recruiter workspace to select requirement preferences, upload candidates, submit them, and track your pipeline. Company name is optional.</p>}
 
         {signUpError && (
           <div className="rounded-[6px] border border-[var(--border)] bg-[var(--status-danger-bg)] p-3 text-[12px] leading-[16px] text-[var(--status-danger)]">

@@ -539,12 +539,13 @@ export const AdminApprovalsPage: React.FC = () => {
   const handleOpenApprove = (u: Profile) => {
     setSelectedUser(u);
     setRegistrationReason('');
+    const independentRecruiter = u.requested_role === 'independent_recruiter';
     const defaultRole: AppRole =
       u.requested_role === 'client' ? 'client_manager' : 'vendor_admin';
     setAssignRole(defaultRole);
-    setNewOrgName(u.requested_company || '');
+    setNewOrgName(u.requested_company || (independentRecruiter ? `Independent Recruiter - ${u.full_name}` : ''));
     setNewOrgType(u.requested_role === 'client' ? 'client' : 'vendor');
-    setOrgMode(u.requested_company ? 'new' : 'existing');
+    setOrgMode(independentRecruiter || u.requested_company ? 'new' : 'existing');
     setSelectedOrgId('');
   };
 
@@ -567,8 +568,8 @@ export const AdminApprovalsPage: React.FC = () => {
     try {
       await reviewRegistration({
         p_user_id:selectedUser.id,p_decision:'approved',p_reason:registrationReason,
-        p_role:assignRole,p_org_id:orgMode==='existing'?selectedOrgId||null:null,
-        p_org_name:orgMode==='new'?newOrgName.trim():null,p_org_type:newOrgType,
+        p_role:assignRole,p_org_id:orgMode==='existing' && selectedUser.requested_role !== 'independent_recruiter'?selectedOrgId||null:null,
+        p_org_name:orgMode==='new'?newOrgName.trim():null,p_org_type:selectedUser.requested_role === 'independent_recruiter' ? 'vendor' : newOrgType,
       });
 
       toast({
@@ -1078,6 +1079,7 @@ export const AdminApprovalsPage: React.FC = () => {
       >
         <div className="space-y-4">
           {selectedUser && <RegistrationReviewDetails user={selectedUser} />}
+          {selectedUser?.requested_role === 'independent_recruiter' && <div className="rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-sm">This registration creates a separate independent recruiter workspace with its own approved sector and engagement preferences.</div>}
           {profile?.role === 'admin' && !isImpersonating &&
             selectedUser?.status === 'active' && selectedUser.email && (
               <div className="space-y-2 border-t border-[var(--border)] pt-3">
@@ -1094,6 +1096,7 @@ export const AdminApprovalsPage: React.FC = () => {
           <Select
             label="Role"
             value={assignRole}
+            disabled={selectedUser?.requested_role === 'independent_recruiter'}
             onChange={(e) => setAssignRole(e.target.value as AppRole)}
             options={[
               { value: 'client_manager', label: 'Client hiring manager' },
@@ -1110,6 +1113,7 @@ export const AdminApprovalsPage: React.FC = () => {
             <Button
               type="button"
               size="sm"
+              disabled={selectedUser?.requested_role === 'independent_recruiter'}
               variant={orgMode === 'existing' ? 'primary' : 'outline'}
               onClick={() => setOrgMode('existing')}
             >
@@ -1149,6 +1153,7 @@ export const AdminApprovalsPage: React.FC = () => {
               <Select
                 label="Organization type"
                 value={newOrgType}
+                disabled={selectedUser?.requested_role === 'independent_recruiter'}
                 onChange={(e) => setNewOrgType(e.target.value as OrgType)}
                 options={[
                   { value: 'client', label: 'Hiring client' },

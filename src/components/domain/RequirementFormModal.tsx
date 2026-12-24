@@ -22,7 +22,7 @@ import {
   SkillsChipInput,
   Badge,
 } from '../ui/kit';
-import { AiSuggestionBanner, Phase2ComingSoonCard } from './DomainBadges';
+import { AiSuggestionBanner } from './DomainBadges';
 import {
   createRequirement,
   type CreateRequirementInput,
@@ -34,6 +34,7 @@ import {
   ensureUnmappedClientOrg,
 } from '../../api/requirements';
 import { suggestSkillsFromJd, improveJdWording } from '../../api/ai';
+import { extractRequirementDocx, parseRequirementImportText } from '../../lib/requirementImport';
 import {
   type BudgetMode,
   type BudgetUnit,
@@ -738,6 +739,17 @@ export const RequirementFormModal: React.FC<{
       maxWidth="max-w-[660px]"
     >
       <form onSubmit={handleFormSubmit} className="space-y-4">
+        {(isHq || role === 'client_manager') && !isEditing && (
+          <RequirementImportPanel onApply={(draft) => {
+            setTitle(draft.title);
+            setDescription(draft.description);
+            if (draft.location) setLocation(draft.location);
+            if (draft.minExperience) setExpInput(draft.maxExperience && draft.maxExperience !== draft.minExperience
+              ? `${draft.minExperience}-${draft.maxExperience}` : `${draft.minExperience}+`);
+            if (draft.skills.length) setSkills(draft.skills);
+            setFieldErrors({});
+          }} />
+        )}
         {/* Admin / HQ Explicit Client Mapping & Vendor Sourcing Section */}
         {isHq && (
           <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5 space-y-3">
@@ -1705,11 +1717,6 @@ export const RequirementFormModal: React.FC<{
           )}
         </div>
 
-        <Phase2ComingSoonCard
-          title="JD document ingestion"
-          description="Direct PDF/DOCX JD upload is scheduled for Phase 2."
-        />
-
         <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border)]">
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
@@ -1798,3 +1805,47 @@ export const RequirementFormModal: React.FC<{
     </>
   );
 };
+
+function RequirementImportPanel({ onApply }: { onApply: (draft: ReturnType<typeof parseRequirementImportText>) => void }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const applyText = (value: string) => {
+    try {
+      const draft = parseRequirementImportText(value);
+      onApply(draft);
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not extract the requirement.');
+    }
+  };
+  return (
+    <section className="space-y-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3">
+      <div>
+        <h3 className="text-[13px] font-semibold">Import requirement details</h3>
+        <p className="text-[11px] text-[var(--text-secondary)]">Paste WhatsApp text or extract a DOCX into this draft. Review every field before creating or sharing the requirement.</p>
+      </div>
+      <Textarea label="Requirement text" value={text} onChange={(e) => setText(e.target.value)} onPaste={(event) => {
+        const pasted = event.clipboardData.getData('text');
+        if (pasted.trim()) { event.preventDefault(); setText(pasted); applyText(pasted); }
+      }} rows={4} placeholder="Paste the requirement message here…" />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={!text.trim()} onClick={() => applyText(text)}>Extract from text</Button>
+        <label className={`inline-flex min-h-8 items-center rounded-[6px] border border-[var(--border)] px-3 text-xs font-medium ${busy ? 'opacity-50' : 'cursor-pointer hover:bg-[var(--bg-hover)]'}`}>
+          {busy ? 'Reading DOCX…' : 'Upload DOCX'}
+          <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" disabled={busy} onChange={async (event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (!file) return;
+            setBusy(true); setError('');
+            try { const contents = await extractRequirementDocx(file); setText(contents); applyText(contents); }
+            catch (e) { setError(e instanceof Error ? e.message : 'Could not read the DOCX file.'); }
+            finally { setBusy(false); }
+          }} />
+        </label>
+      </div>
+      {error && <p role="alert" className="text-xs text-[var(--status-danger)]">{error}</p>}
+      <p className="text-[10px] text-[var(--text-tertiary)]">DOCX extraction runs in your browser. Import only fills the form; normal validation and approval still apply.</p>
+    </section>
+  );
+}

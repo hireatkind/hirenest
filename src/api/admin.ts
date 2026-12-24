@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import type {
   AdminDashboardSummary,
+  AdminRegistrationCounts,
   AppRole,
   AuditLog,
   DuplicateFlag,
@@ -19,6 +20,12 @@ export async function fetchAdminDashboardSummary(): Promise<AdminDashboardSummar
   const { data, error } = await supabase.rpc('admin_dashboard_summary');
   if (error) throw error;
   return (data || {}) as AdminDashboardSummary;
+}
+
+export async function fetchAdminRegistrationCounts(): Promise<AdminRegistrationCounts> {
+  const { data, error } = await supabase.rpc('admin_registration_counts');
+  if (error) throw error;
+  return (data || {}) as AdminRegistrationCounts;
 }
 
 export async function adminAssignUser(params: {
