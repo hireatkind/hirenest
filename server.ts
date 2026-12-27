@@ -1,5 +1,6 @@
 import { budgetGstSuffix } from './src/lib/format';
 import { registerBuddyPilot } from './buddyRoutes';
+import { z } from 'zod';
 import { listAcknowledgedShares, runVendorSlaReminders, sendManualVendorSlaReminder } from './vendorSlaReminders';
 import { suggestJobSkillsOffline } from './src/lib/jobSkillSuggestions';
 import { runTrialNotificationJob } from './trialNotifications';
@@ -1207,7 +1208,7 @@ async function generateWithFallback(
   contents: string,
   systemInstruction: string,
   jsonSchema?: Record<string, unknown>,
-  execution?: { signal: AbortSignal; onModel: (model: string) => void },
+  execution?: { signal: AbortSignal; onModel: (model: string) => void; responseJsonSchema?: unknown },
 ): Promise<string> {
   const modelsToTry = [preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
   const uniqueModels = Array.from(new Set(modelsToTry));
@@ -1222,7 +1223,9 @@ async function generateWithFallback(
         config: {
           systemInstruction,
           ...(execution ? { abortSignal: execution.signal } : {}),
-          ...(jsonSchema
+          ...(execution?.responseJsonSchema
+            ? { responseMimeType: 'application/json', responseJsonSchema: execution.responseJsonSchema }
+            : jsonSchema
             ? {
                 responseMimeType: 'application/json',
                 responseSchema: jsonSchema,
@@ -1639,7 +1642,7 @@ async function startServer() {
         return { id: data.id, title: scrubPII(data.title).slice(0, 200),
           description: scrubPII(data.description), revision: data.updated_at };
       },
-      execute: async (actor, skill, fields) => {
+      execute: async (actor, skill, fields, inputs) => {
         if (!checkUserRateLimit(actor.userId).allowed) return { source: 'limited' };
         const ai = getGenAIClient();
         if (!ai) return { source: 'template', reason: 'no_api_key' };
@@ -1647,21 +1650,10 @@ async function startServer() {
         const signal = AbortSignal.timeout(12_000);
         let text: string;
         try {
-          text = await generateWithFallback(ai, skill.model, JSON.stringify(fields), skill.instructions, {
-            type: Type.OBJECT,
-            properties: {
-              findings: {
-                type: Type.ARRAY, items: {
-                  type: Type.OBJECT,
-                  properties: { field: { type: Type.STRING, enum: [...skill.sourceFields] },
-                    quote: { type: Type.STRING }, observation: { type: Type.STRING } },
-                  required: ['field', 'quote', 'observation'],
-                },
-              },
-              questions: { type: Type.ARRAY, items: { type: Type.STRING } },
-            },
-            required: ['findings', 'questions'],
-          }, { signal, onModel: selected => { model = selected; } });
+          const responseJsonSchema = z.toJSONSchema(skill.output);
+          delete responseJsonSchema.$schema;
+          text = await generateWithFallback(ai, skill.model, JSON.stringify({ evidence: fields, inputs }),
+            skill.instructions, undefined, { signal, onModel: selected => { model = selected; }, responseJsonSchema });
         } catch {
           return { source: 'template', reason: signal.aborted ? 'provider_timeout' : 'provider_error' };
         }

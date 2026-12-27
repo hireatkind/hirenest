@@ -18,6 +18,7 @@ test('Buddy pilot checks scope, versions, evidence and replay', async () => {
   let invalidCitation = false;
   let useFallback = false;
   let changeDuringRun = false;
+  let evidenceKeys: string[] = [];
   registerBuddyPilot(app, {
     authenticate: async req => {
       const userId = req.get('X-Test-Actor');
@@ -27,8 +28,9 @@ test('Buddy pilot checks scope, versions, evidence and replay', async () => {
     },
     resolveRequirement: async (req, requestedId) =>
       requestedId === id && req.get('X-Test-Actor') !== 'other-org' ? { ...record } : null,
-    execute: async () => {
+    execute: async (_actor, _skill, fields) => {
       calls++;
+      evidenceKeys = Object.keys(fields);
       if (changeDuringRun) record.revision = '2026-01-03';
       return useFallback ? { source: 'template', reason: 'provider_timeout' } : {
         source: 'provider', model: 'actual-test-model',
@@ -75,6 +77,7 @@ test('Buddy pilot checks scope, versions, evidence and replay', async () => {
   const manifest = await (await fetch(root + '/skills', { headers })).json();
   assert.equal(manifest.skills[0].version, 1);
   assert.equal(manifest.skills[0].approval, 'read_only');
+  assert.equal(manifest.skills.filter((skill: { approval: string }) => skill.approval === 'draft_only').length, 2);
   assert.equal(manifest.skills[0].instructions, undefined);
   assert.equal((await run(payload, randomUUID(), 'vendor')).status, 404);
   assert.equal((await run(payload, randomUUID(), 'other-org')).status, 404);
@@ -109,6 +112,22 @@ test('Buddy pilot checks scope, versions, evidence and replay', async () => {
   const fallback = await (await run()).json();
   assert.equal(fallback.execution.source, 'template');
   assert.equal(fallback.execution.model, null);
+  const jdDraft = await (await run({ ...payload, skillId: 'requirement.draft_jd' })).json();
+  assert.equal(jdDraft.approval, 'draft_only');
+  assert.equal(jdDraft.output.draft.body, record.description);
+  const message = { ...payload, skillId: 'communication.draft_requirement_message' };
+  assert.equal((await run(message)).status, 422);
+  assert.equal((await run({ ...message, inputs: { audience: 'staff' } })).status, 422);
+  const messageKey = randomUUID();
+  const vendorMessage = { ...message, inputs: { audience: 'vendor' } };
+  const draftResponse = await run(vendorMessage, messageKey);
+  assert.equal(draftResponse.status, 201);
+  assert.deepEqual(evidenceKeys, ['title']);
+  const draft = await draftResponse.json();
+  assert.equal(draft.approval, 'draft_only');
+  assert.match(draft.output.draft.body, /availability to support sourcing/);
+  assert.equal((await run({ ...message, inputs: { audience: 'client' } }, messageKey)).status, 409);
+  assert.equal((await fetch(root + '/runs/' + draft.runId + '/apply', { method: 'POST', headers })).status, 404);
   changeDuringRun = true;
   assert.equal((await run()).status, 409);
 });

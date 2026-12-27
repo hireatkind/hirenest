@@ -5,11 +5,12 @@ import { buddySkills, type BuddyRunResult } from './src/lib/buddySkills';
 
 type Skill = typeof buddySkills[number];
 type Source = { id: string; revision: string; title: string; description: string };
+type Evidence = Partial<Pick<Source, 'title' | 'description'>>;
 type Actor = { userId: string; orgId: string; role: string };
 type Dependencies = {
   authenticate: (request: Request) => Promise<Actor | null>;
   resolveRequirement: (request: Request, id: string) => Promise<Source | null>;
-  execute: (actor: Actor, skill: Skill, fields: Pick<Source, 'title' | 'description'>) => Promise<
+  execute: (actor: Actor, skill: Skill, fields: Evidence, inputs: object) => Promise<
     | { source: 'provider'; model: string; output: unknown }
     | { source: 'template'; reason: string }
     | { source: 'limited' }
@@ -90,14 +91,16 @@ export function registerBuddyPilot(app: Express, dependencies: Dependencies) {
     const { skillId, record, inputs } = request.data;
     const skill = buddySkills.find(entry => entry.id === skillId && canRun(actor, entry));
     if (!skill) { res.status(404).json({ error: 'Skill unavailable.' }); return; }
-    if (!skill.input.safeParse(inputs ?? {}).success) {
+    const validatedInputs = skill.input.safeParse(inputs ?? {});
+    if (!validatedInputs.success) {
       res.status(422).json({ error: 'The inputs do not match this skill.' });
       return;
     }
     const source = await dependencies.resolveRequirement(req, record.id);
     if (!source) { res.status(404).json({ error: 'Requirement unavailable.' }); return; }
 
-    const requestHash = createHash('sha256').update(JSON.stringify({ skillId, record })).digest('hex');
+    const requestHash = createHash('sha256')
+      .update(JSON.stringify({ skillId, record, inputs: validatedInputs.data })).digest('hex');
     const existing = scopedRuns(actor).find(run => run.idempotencyKey === key.data);
     if (existing) {
       if (existing.requestHash !== requestHash || existing.source.revision !== source.revision) {
@@ -121,8 +124,8 @@ export function registerBuddyPilot(app: Express, dependencies: Dependencies) {
     runs.set(run.runId, run);
     const started = Date.now();
     try {
-      const fields = { title: source.title, description: source.description };
-      const execution = await dependencies.execute(actor, skill, fields);
+      const fields: Evidence = Object.fromEntries(skill.sourceFields.map(field => [field, source[field]]));
+      const execution = await dependencies.execute(actor, skill, fields, validatedInputs.data);
       if (execution.source === 'limited') {
         runs.delete(run.runId);
         res.status(429).json({ error: 'Buddy review limit reached. Try again later.' });
@@ -132,9 +135,9 @@ export function registerBuddyPilot(app: Express, dependencies: Dependencies) {
         source: execution.source, model: execution.source === 'provider' ? execution.model : null,
         reason: execution.source === 'template' ? execution.reason : null, latencyMs: Date.now() - started,
       };
-      const draft = execution.source === 'provider' ? execution.output : skill.fallback;
+      const draft = execution.source === 'provider' ? execution.output : skill.fallback(fields, validatedInputs.data);
       const output = skill.output.parse(draft);
-      if (output.findings.some(finding => !fields[finding.field].includes(finding.quote))) {
+      if (output.findings.some(finding => !fields[finding.field]?.includes(finding.quote))) {
         throw new Error('UNVERIFIED_CITATION');
       }
       // Recheck access and source revision before disclosing the generated result.
