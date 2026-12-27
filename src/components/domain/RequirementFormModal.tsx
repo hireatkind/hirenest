@@ -1,3 +1,4 @@
+import { contractNotices, type ContractNoticeId } from '../../lib/contractNotices';
 import { RequirementCommissionFields, canConfigureRequirementCommission } from './RequirementCommissionFields';
 import { VendorCommercialSummary } from './VendorCommercialSummary';
 import { readCommercial, validateCommercial, type VendorCommercial } from '../../lib/vendorCommercials';
@@ -186,6 +187,10 @@ export const RequirementFormModal: React.FC<{
   const [importantNotesInput, setImportantNotesInput] = useState<string>(
     initialMeta.notes || ''
   );
+  const [contractNoticeIds, setContractNoticeIds] = useState<ContractNoticeId[]>(initialMeta.contractNoticeIds ?? []);
+  const availableContractNotices = contractNotices.filter(notice =>
+    employmentType === 'contract' && (notice.scope === 'Contract' || workMode === 'remote')
+  );
   const [localCandidatesOnly, setLocalCandidatesOnly] = useState(initialMeta.localCandidatesOnly ?? false);
   const [joiningTimelineInput, setJoiningTimelineInput] = useState<string>(
     initialMeta.joiningTimeline || ''
@@ -342,6 +347,7 @@ export const RequirementFormModal: React.FC<{
         : ''
     );
     setImportantNotesInput(parsed.notes || '');
+    setContractNoticeIds(parsed.contractNoticeIds ?? []);
     setLocalCandidatesOnly(parsed.localCandidatesOnly ?? false);
     setJoiningTimelineInput(parsed.joiningTimeline || '');
     setContractDurationInput(parsed.contractDuration || '');
@@ -612,6 +618,7 @@ export const RequirementFormModal: React.FC<{
         paymentTerms: financialNotesInput.trim() || null,
         notes: importantNotesInput.trim() || null,
         localCandidatesOnly,
+        contractNoticeIds: availableContractNotices.map(notice => notice.id).filter(id => contractNoticeIds.includes(id)),
         joiningTimeline: joiningTimelineInput.trim() || null,
         contractDuration: contractDurationInput.trim() || null,
         travelRequirement: travelRequirementInput.trim() || null,
@@ -1677,6 +1684,22 @@ export const RequirementFormModal: React.FC<{
               </span>
             </span>
           </label>
+
+          {availableContractNotices.map(notice => (
+            <label key={notice.id} className="flex items-start gap-2.5 text-[13px]">
+              <input type="checkbox" className="mt-0.5"
+                checked={contractNoticeIds.includes(notice.id)}
+                onChange={event => {
+                  const checked = event.target.checked;
+                  setContractNoticeIds(ids => checked ? [...ids, notice.id] : ids.filter(id => id !== notice.id));
+                }}
+              />
+              <span>
+                <span className="block font-semibold">{notice.title}</span>
+                <span className="block text-[var(--text-secondary)]">{notice.sections[0].items[0]}</span>
+              </span>
+            </label>
+          ))}
 
           <Textarea
             rows={2}

@@ -275,6 +275,16 @@ try {
       unregisteredSourceCode: "HN-SRC-1",
       unregisteredSourceContact: "Representative",
     });
+    for (const ids of [[], ['eligibility'], ['sourcing'], ['commitment'], ['eligibility', 'sourcing', 'commitment']]) {
+      const stored = api.encodeRequirementMetaToCurrency({ isClientMapped: false, contractNoticeIds: ids });
+      const extras = api.extrasFromMeta(api.parseRequirementMeta(stored));
+      assert.deepEqual(extras.contractNoticeIds, ids);
+      const html = api.renderLocalCandidatesNotice({ currency: stored, location: 'Remote' });
+      assert.equal(html.includes('Local candidates only'), false);
+      assert.equal(html.includes('Third-party background verification'), ids.includes('eligibility'));
+      assert.equal(html.includes('Form 16'), ids.includes('sourcing'));
+      assert.equal(html.includes('mutually agreed commercial terms'), ids.includes('commitment'));
+    }
     const original = api.parseRequirementMeta(currency);
     const rebuilt = api.parseRequirementMeta(
       api.encodeRequirementMetaToCurrency({

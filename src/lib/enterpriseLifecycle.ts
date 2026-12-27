@@ -1,3 +1,4 @@
+import { contractNotices, type ContractNoticeId } from './contractNotices';
 import type { AppRole, MarginType, Requirement, RequirementFinancials, RequirementMargins } from '../types/db';
 
 // ============================================================================
@@ -43,6 +44,7 @@ export interface RequirementExtendedMeta {
   paymentTerms?: string | null;
   notes?: string | null;
   localCandidatesOnly?: boolean;
+  contractNoticeIds?: ContractNoticeId[];
   joiningTimeline?: string | null;
   contractDuration?: string | null;
   travelRequirement?: string | null;
@@ -65,6 +67,7 @@ export interface RequirementExtras {
   paymentTerms?: string | null;
   notes?: string | null;
   localCandidatesOnly?: boolean;
+  contractNoticeIds?: ContractNoticeId[];
   joiningTimeline?: string | null;
   contractDuration?: string | null;
   travelRequirement?: string | null;
@@ -87,6 +90,7 @@ export function extrasFromMeta(meta: RequirementExtendedMeta): RequirementExtras
     paymentTerms: meta.paymentTerms ?? null,
     notes: meta.notes ?? null,
     localCandidatesOnly: meta.localCandidatesOnly,
+    contractNoticeIds: meta.contractNoticeIds,
     joiningTimeline: meta.joiningTimeline ?? null,
     contractDuration: meta.contractDuration ?? null,
     travelRequirement: meta.travelRequirement ?? null,
@@ -527,6 +531,7 @@ export function encodeRequirementMetaToCurrency(params: {
   if (params.notes && params.notes.trim() !== '') {
     encoded += `|reqnotes=${encodeURIComponent(params.notes.trim())}`;
   }
+  if (params.contractNoticeIds?.length) encoded += `|contractnotices=${params.contractNoticeIds.join(',')}`;
   if (params.localCandidatesOnly) encoded += '|localonly=1';
   if (params.joiningTimeline && params.joiningTimeline.trim() !== '') {
     encoded += `|join=${encodeURIComponent(params.joiningTimeline.trim())}`;
@@ -803,6 +808,7 @@ export function parseRequirementMeta(
     bgvChecks,
     paymentTerms,
     notes,
+    contractNoticeIds: contractNotices.map(({ id }) => id).filter(id => kv.contractnotices?.split(',').includes(id)),
     localCandidatesOnly: kv.localonly === '1',
     joiningTimeline,
     contractDuration,
