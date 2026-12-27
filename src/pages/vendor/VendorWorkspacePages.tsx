@@ -1,3 +1,4 @@
+import { HiringOverview } from '../../components/domain/HiringOverview';
 import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { VendorCommercialSummary, VendorPaymentTermsCard } from '../../components/domain/VendorCommercialSummary';
 import type { ValidationDecisionStage } from '../../lib/recruiterValidation';
@@ -186,6 +187,7 @@ export const VendorDashboardPage: React.FC = () => {
 
   const { data: subsData } = useQuery({
     queryKey: ['vendor-dashboard-subs', profile?.org_id],
+    enabled: Boolean(profile?.org_id),
     queryFn: () =>
       fetchSubmissions({
         vendorOrgId: profile?.org_id || undefined,
@@ -384,6 +386,8 @@ export const VendorDashboardPage: React.FC = () => {
           { label: 'interviews', count: interviewsData?.count ?? 0 },
         ]}
       />
+
+      {profile?.org_id && <HiringOverview key={profile.org_id} workspace="vendor" orgId={profile.org_id} userId={profile.id} />}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">

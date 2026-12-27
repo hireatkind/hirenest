@@ -1,3 +1,4 @@
+import { HiringOverview } from '../../components/domain/HiringOverview';
 import { requirementListRefresh, requirementListScope } from '../../lib/requirementListRefresh';
 import { VendorCommercialSummary } from '../../components/domain/VendorCommercialSummary';
 import { OrganizationTeam } from '../../components/domain/OrganizationTeam';
@@ -94,22 +95,6 @@ export const ClientDashboardPage: React.FC = () => {
   const { profile, isImpersonating } = useAuth();
   const navigate = useNavigate();
 
-  const cacheScope = requirementListScope(profile, isImpersonating);
-  const { data: openReqs } = useQuery({
-    staleTime: requirementListRefresh.staleTime,
-    queryKey: ['client_open_reqs', cacheScope],
-    queryFn: () =>
-      fetchRequirements({
-        clientOrgId: profile?.org_id || undefined,
-        onlyClientMapped: true,
-        status: 'open',
-        page: 1,
-        forVendor: false,
-        cacheScope,
-      }),
-    enabled: Boolean(profile?.org_id),
-  });
-
   const { data: reviewSubs } = useQuery({
     queryKey: ['client_review_subs', profile?.org_id],
     queryFn: () =>
@@ -198,37 +183,7 @@ export const ClientDashboardPage: React.FC = () => {
         ]}
       />
 
-      {/* KPI Cards */}
-      <KpiRow cols={4}>
-        <KpiCard
-          label="Open Requirements"
-          value={openReqs?.count ?? 0}
-          icon={<Briefcase className="w-5 h-5" />}
-          accentColor="#1D5FD1"
-          onClick={() => navigate('/client/requirements')}
-        />
-        <KpiCard
-          label="Candidates Shared"
-          value={offerMetrics.candidatesShared}
-          icon={<Users className="w-5 h-5" />}
-          accentColor="#C98A4B"
-          onClick={() => navigate('/client/candidates')}
-        />
-        <KpiCard
-          label="Upcoming Interviews"
-          value={upcomingInterviews?.count ?? 0}
-          icon={<CalendarCheck className="w-5 h-5" />}
-          accentColor="#2A9D8F"
-          onClick={() => navigate('/client/interviews')}
-        />
-        <KpiCard
-          label="Pending Feedback"
-          value={pendingFeedback.length}
-          icon={<MessageCircle className="w-5 h-5" />}
-          accentColor={pendingFeedback.length > 0 ? '#B8322B' : '#939084'}
-          onClick={() => navigate('/client/interviews')}
-        />
-      </KpiRow>
+      {profile?.org_id && <HiringOverview key={profile.org_id} workspace="client" orgId={profile.org_id} userId={profile.id} />}
 
       {/* Needs Attention + Hiring Funnel */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
