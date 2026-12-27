@@ -275,7 +275,8 @@ try {
       unregisteredSourceCode: "HN-SRC-1",
       unregisteredSourceContact: "Representative",
     });
-    for (const ids of [[], ['eligibility'], ['sourcing'], ['commitment'], ['eligibility', 'sourcing', 'commitment']]) {
+    for (const ids of [[], ['eligibility'], ['sourcing'], ['bench_market'], ['commitment'],
+      ['eligibility', 'sourcing', 'commitment'], ['bench_market', 'commitment']]) {
       const stored = api.encodeRequirementMetaToCurrency({ isClientMapped: false, contractNoticeIds: ids });
       const extras = api.extrasFromMeta(api.parseRequirementMeta(stored));
       assert.deepEqual(extras.contractNoticeIds, ids);
@@ -283,7 +284,15 @@ try {
       assert.equal(html.includes('Local candidates only'), false);
       assert.equal(html.includes('Third-party background verification'), ids.includes('eligibility'));
       assert.equal(html.includes('Form 16'), ids.includes('sourcing'));
-      assert.equal(html.includes('mutually agreed commercial terms'), ids.includes('commitment'));
+      assert.equal(html.includes('Commitment and replacement'), ids.includes('commitment'));
+      assert.equal(html.includes('Bench + Open Market Candidates Allowed'), ids.includes('bench_market'));
+      if (ids.includes('bench_market')) {
+        assert.match(html, /New vendor bench conversion is allowed/);
+        assert.match(html, /3–6 months/);
+        assert.match(html, /Strict contractual penalties/);
+        assert.match(html, /Vendors must arrange a suitable replacement/);
+        assert.doesNotMatch(html, /bench candidates willing to commit/);
+      }
     }
     const original = api.parseRequirementMeta(currency);
     const rebuilt = api.parseRequirementMeta(

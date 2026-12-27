@@ -1685,13 +1685,21 @@ export const RequirementFormModal: React.FC<{
             </span>
           </label>
 
-          {availableContractNotices.map(notice => (
+          {availableContractNotices.filter(notice => notice.id !== 'sourcing').map(notice => (
             <label key={notice.id} className="flex items-start gap-2.5 text-[13px]">
               <input type="checkbox" className="mt-0.5"
                 checked={contractNoticeIds.includes(notice.id)}
                 onChange={event => {
                   const checked = event.target.checked;
-                  setContractNoticeIds(ids => checked ? [...ids, notice.id] : ids.filter(id => id !== notice.id));
+                  setContractNoticeIds(ids => {
+                    if (!checked) return ids.filter(id => id !== notice.id);
+                    const compatible = ids.filter(id =>
+                      notice.id === 'bench_market' ? id !== 'eligibility' && id !== 'sourcing'
+                        : notice.id === 'eligibility' ? id !== 'bench_market'
+                          : true
+                    );
+                    return [...compatible, notice.id];
+                  });
                 }}
               />
               <span>
@@ -1700,6 +1708,18 @@ export const RequirementFormModal: React.FC<{
               </span>
             </label>
           ))}
+          {contractNoticeIds.includes('sourcing') && availableContractNotices.some(notice => notice.id === 'sourcing') && (
+            <div className="flex flex-wrap items-center gap-x-2 text-[13px] text-[var(--text-secondary)]">
+              <span>Existing vendor-bench-only sourcing instructions are active.</span>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setContractNoticeIds(ids => ids.filter(id => id !== 'sourcing'))}
+              >
+                Remove bench-only instructions
+              </button>
+            </div>
+          )}
 
           <Textarea
             rows={2}

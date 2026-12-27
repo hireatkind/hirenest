@@ -27,6 +27,21 @@ export const contractNotices = [
     ],
   },
   {
+    id: 'bench_market',
+    title: 'Bench + Open Market Candidates Allowed',
+    scope: 'Contract',
+    sections: [
+      { heading: 'Contract C2C', items: [
+        'We accept existing vendor bench and freshly sourced market candidates for this role.',
+        'New vendor bench conversion is allowed.',
+        'Candidates must agree to contract engagement of 3–6 months, extendable based on performance and client requirements.',
+        'Candidates must commit to completing the agreed contract duration and must not discontinue or leave the engagement prematurely without an approved and valid reason.',
+        'Strict contractual penalties may be levied in case of unauthorized early withdrawal or non-compliance, as per mutually agreed commercial terms.',
+        'Vendors must arrange a suitable replacement if a candidate discontinues the engagement, subject to agreed replacement terms.',
+      ] },
+    ],
+  },
+  {
     id: 'commitment',
     title: 'Candidate commitment, replacement and penalty clause',
     scope: 'Contract',
@@ -38,7 +53,7 @@ export const contractNotices = [
         'The agreed vendor-client commercial terms govern any penalties and replacement obligations.',
       ] },
       { heading: 'Important', items: [
-        'Submit only genuine, verified, currently available bench candidates willing to commit to the engagement. Misrepresenting employment, bench status or availability may result in rejection and further action under the agreed commercial terms.',
+        'Submit genuine, verified, currently available candidates willing to commit to the engagement. Misrepresenting employment, bench status or availability may result in rejection and further action under the agreed commercial terms.',
       ] },
     ],
   },

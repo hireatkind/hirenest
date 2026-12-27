@@ -120,6 +120,7 @@ export function hiringOverviewCards(data: Awaited<ReturnType<typeof fetchHiringO
       requirement: c.current_title || '—', status: 'Talent pool', notes: [], feedback: [], href: `/vendor/candidates/${c.id}` })) },
     card('Submitted to HireNest', entries), card('Client submissions', shared),
     card('Feedback received', entries.filter(e => e.row.feedback.length > 0)),
+    card('Recruiter Review', entries.filter(e => e.row.status === 'Recruiter review')),
     ...common, card('Interview', shared.filter(e => e.sub.stage === 'interviewing')),
     card('Released to talent pool', entries.filter(e => e.released)),
   ];
