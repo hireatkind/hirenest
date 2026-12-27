@@ -39,7 +39,24 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main aria-live="polite" style="max-width: 28rem; margin: 15vh auto; padding: 1.25rem; font: 16px system-ui, sans-serif; color: #14213d; background: #fff; border-radius: 8px">
+        <h1 style="font-size: 1.25rem">HireNestOS</h1>
+        <p id="startup-status">Loading HireNestOS…</p>
+        <p id="startup-retry" hidden><a href="/signin">Open sign-in again</a></p>
+        <noscript>Enable JavaScript to sign in to HireNestOS.</noscript>
+      </main>
+    </div>
+    <script>
+      window.setTimeout(function () {
+        var status = document.getElementById('startup-status');
+        var retry = document.getElementById('startup-retry');
+        if (status && retry) {
+          status.textContent = 'HireNestOS is taking longer than expected to open.';
+          retry.hidden = false;
+        }
+      }, 12000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -6,6 +6,10 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      // The workspace and sign-in entry must also load on older iPads.
+      target: ['chrome111', 'edge111', 'firefox114', 'safari14', 'ios14'],
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

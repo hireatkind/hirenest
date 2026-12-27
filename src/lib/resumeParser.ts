@@ -254,8 +254,8 @@ export function extractStructuredFieldsFromText(
 
   // Keep phone matching within a line so dates on adjacent lines cannot form a number.
   const phone = lines.flatMap((line) => Array.from(line.matchAll(
-    /(?<![\p{L}\d])(?:\+?\d|\()[- ().\d]{8,23}\d(?![\p{L}\d])/gu,
-  ), ([match]) => match.trim())).find((candidate) => {
+    /(?:^|[^\p{L}\d])((?:\+?\d|\()[- ().\d]{8,23}\d)(?![\p{L}\d])/gu,
+  ), ([, number]) => number.trim())).find((candidate) => {
     const length = candidate.replace(/\D/g, '').length;
     return length >= 10 && length <= 15 && !/\b(?:19|20)\d{2}\s*[-–]\s*(?:19|20)\d{2}\b/.test(candidate);
   }) ?? '';

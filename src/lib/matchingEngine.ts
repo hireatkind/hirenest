@@ -956,7 +956,7 @@ function evaluateSingleSkillMatch(
   // 2. Direct phrase presence in candidate's full resume corpus with exact word boundaries
   if (normReq.length >= 3) {
     const escapedReq = normReq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const phraseRegex = new RegExp(`(?<!\\w)${escapedReq}(?!\\w)`, 'i');
+    const phraseRegex = new RegExp(`(?:^|\\W)${escapedReq}(?!\\w)`, 'i');
     if (phraseRegex.test(candidateSignals.normalizedCorpusText)) {
       return { credit: 0.95, matchedLabel: reqSkill };
     }
