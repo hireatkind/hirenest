@@ -1,4 +1,5 @@
 import { budgetGstSuffix } from './src/lib/format';
+import { registerBuddyPilot } from './buddyRoutes';
 import { listAcknowledgedShares, runVendorSlaReminders, sendManualVendorSlaReminder } from './vendorSlaReminders';
 import { suggestJobSkillsOffline } from './src/lib/jobSkillSuggestions';
 import { runTrialNotificationJob } from './trialNotifications';
@@ -1205,19 +1206,22 @@ async function generateWithFallback(
   preferredModel: 'gemini-2.5-flash-lite' | 'gemini-2.5-flash',
   contents: string,
   systemInstruction: string,
-  jsonSchema?: Record<string, unknown>
+  jsonSchema?: Record<string, unknown>,
+  execution?: { signal: AbortSignal; onModel: (model: string) => void },
 ): Promise<string> {
   const modelsToTry = [preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
   const uniqueModels = Array.from(new Set(modelsToTry));
 
   let lastErr: unknown = null;
   for (const model of uniqueModels) {
+    execution?.signal.throwIfAborted();
     try {
       const response = await ai.models.generateContent({
         model,
         contents,
         config: {
           systemInstruction,
+          ...(execution ? { abortSignal: execution.signal } : {}),
           ...(jsonSchema
             ? {
                 responseMimeType: 'application/json',
@@ -1227,6 +1231,7 @@ async function generateWithFallback(
         },
       });
       if (response.text) {
+        execution?.onModel(model);
         return response.text;
       }
     } catch (err) {
@@ -1424,9 +1429,9 @@ function buildServerStaffingAiFallback(
 
 async function authenticateStaffingCaller(
   req: express.Request,
-  opts: { strict?: boolean } = {}
+  opts: { strict?: boolean; includeWorkspaceClient?: boolean } = {}
 ): Promise<
-  | ({ ok: true } & PrivacyActor)
+  | ({ ok: true; orgType?: string; userClient?: SupabaseClient } & PrivacyActor)
   | { ok: false; status: number; message: string }
 > {
   const headerRole =
@@ -1500,6 +1505,7 @@ async function authenticateStaffingCaller(
             userId: userData.user.id,
             role: effectiveRole,
             orgId: profile.org_id || null,
+            ...(opts.includeWorkspaceClient ? { orgType: org?.type, userClient } : {}),
             email: userData.user.email,
             fullName: profile.full_name,
           };
@@ -1610,6 +1616,61 @@ async function startServer() {
   await hydrateEnterpriseStoreFromDb();
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+
+  if (process.env.HIRENEST_BUDDY_PILOT === '1' && !process.env.VERCEL && process.env.NODE_ENV !== 'production') {
+    const getPilotSession = async (req: express.Request) => {
+      const auth = await authenticateStaffingCaller(req, { strict: true, includeWorkspaceClient: true });
+      if (!auth.ok || !auth.orgId || auth.orgType !== 'internal' || !auth.userClient ||
+          req.get('X-HireNest-Buddy-Workspace') !== auth.orgId || !['admin', 'recruiter'].includes(auth.role)) {
+        return null;
+      }
+      return { actor: { userId: auth.userId, orgId: auth.orgId, role: auth.role }, client: auth.userClient };
+    };
+    registerBuddyPilot(app, {
+      authenticate: async req => (await getPilotSession(req))?.actor ?? null,
+      resolveRequirement: async (req, id) => {
+        const session = await getPilotSession(req);
+        if (!session) return null;
+        const { data, error } = await session.client.from('requirements')
+          .select('id,title,description,updated_at,status,currency')
+          .eq('id', id).maybeSingle();
+        if (error || !data || enterpriseStore.deletedRequirements[data.id]?.isDeleted ||
+            isRequirementSoftDeleted(data)) return null;
+        return { id: data.id, title: scrubPII(data.title).slice(0, 200),
+          description: scrubPII(data.description), revision: data.updated_at };
+      },
+      execute: async (actor, skill, fields) => {
+        if (!checkUserRateLimit(actor.userId).allowed) return { source: 'limited' };
+        const ai = getGenAIClient();
+        if (!ai) return { source: 'template', reason: 'no_api_key' };
+        let model: string = skill.model;
+        const signal = AbortSignal.timeout(12_000);
+        let text: string;
+        try {
+          text = await generateWithFallback(ai, skill.model, JSON.stringify(fields), skill.instructions, {
+            type: Type.OBJECT,
+            properties: {
+              findings: {
+                type: Type.ARRAY, items: {
+                  type: Type.OBJECT,
+                  properties: { field: { type: Type.STRING, enum: [...skill.sourceFields] },
+                    quote: { type: Type.STRING }, observation: { type: Type.STRING } },
+                  required: ['field', 'quote', 'observation'],
+                },
+              },
+              questions: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: ['findings', 'questions'],
+          }, { signal, onModel: selected => { model = selected; } });
+        } catch {
+          return { source: 'template', reason: signal.aborted ? 'provider_timeout' : 'provider_error' };
+        }
+        let output: unknown = null;
+        try { output = JSON.parse(text); } catch { /* The registry rejects invalid output. */ }
+        return { source: 'provider', model, output };
+      },
+    });
+  }
 
   // Background scheduled job: runs every 60s to evaluate trial expiries and dispatch idempotent 10/8/5/2/1-day reminders
   setInterval(() => {

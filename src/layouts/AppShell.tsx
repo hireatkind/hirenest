@@ -49,6 +49,7 @@ import { fetchSubscriptionDashboard } from '../api/subscriptions';
 import { ROLE_LABELS, formatRelativeTime } from '../lib/format';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { AiAssistantDrawer } from '../components/domain/AiAssistantDrawer';
+import { BUDDY_NAME } from '../lib/buddyIdentity';
 import { Avatar } from '../components/ui/kit';
 import type { AppRole } from '../types/db';
 
@@ -131,6 +132,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const isClient = role === 'client_manager' || role === 'client_member';
   const isCandidate = role === 'candidate';
   const isVendor = role === 'vendor_admin' || role === 'vendor_recruiter';
+  const requirementId = /^\/(?:admin|recruiter)\/requirements\/([a-f\d-]{36})\/?$/i.exec(location.pathname)?.[1];
+  const buddyPilotContext = import.meta.env.DEV && isHq && !isImpersonating &&
+    organization?.type === 'internal' && profile?.id && profile.org_id && requirementId
+    ? { workspaceId: profile.org_id, userId: profile.id, requirementId }
+    : undefined;
 
   const handleNotificationClick = (n: { link?: string | null; kind?: string; title?: string; body?: string }) => {
     let target = (n.link || '').trim();
@@ -196,14 +202,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     }
   }, [darkMode]);
 
-  // Keyboard shortcuts: Cmd/Ctrl+J for Assistant (non-candidates), Cmd/Ctrl+K for global search
+  // Keyboard shortcuts: Cmd/Ctrl+J for Buddy, Cmd/Ctrl+K for global search.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
-        if (!isCandidate) {
-          e.preventDefault();
-          setAiDrawerOpen((prev) => !prev);
-        }
+        e.preventDefault();
+        setAiDrawerOpen((prev) => !prev);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -211,7 +215,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isCandidate]);
+  }, []);
 
   // Notifications query
   const { data: notifData } = useQuery({
@@ -665,19 +669,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </kbd>
             </form>
 
-            {!isCandidate && (
               <button
                 type="button"
+                aria-label={`Ask ${BUDDY_NAME}`}
                 onClick={() => setAiDrawerOpen(true)}
                 className="h-8 px-2.5 rounded-[6px] inline-flex items-center gap-1.5 text-[13px] leading-[20px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               >
                 <span className="h-2 w-2 rounded-full bg-[#1D5FD1] shrink-0" />
-                <span>Assistant</span>
+                <span>{BUDDY_NAME}</span>
                 <kbd className="hidden sm:inline font-mono text-[12px] leading-[16px] text-[var(--text-tertiary)]">
                   ⌘J
                 </kbd>
               </button>
-            )}
 
             {/* Notifications Bell */}
             {!isImpersonating && <div className="relative">
@@ -952,10 +955,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </footer>
       </div>
 
-      {/* General Staffing Help Assistant Drawer (non-candidate roles only) */}
-      {!isCandidate && (
-        <AiAssistantDrawer open={aiDrawerOpen} onClose={() => setAiDrawerOpen(false)} />
-      )}
+      <AiAssistantDrawer
+        key={`${profile?.id}:${profile?.org_id}:${role}:${isImpersonating}:${location.pathname}`}
+        open={aiDrawerOpen}
+        onClose={() => setAiDrawerOpen(false)}
+        showStaffingChat={isHq || isClient || isVendor}
+        pilotContext={buddyPilotContext}
+      />
     </div>
   );
 };

@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Send } from 'lucide-react';
 import { Drawer, Button } from '../ui/kit';
 import { sendGeneralStaffingChat } from '../../api/ai';
+import { BUDDY_NAME, BUDDY_POSITIONING, BUDDY_TAGLINE } from '../../lib/buddyIdentity';
+import { BuddyRequirementReview } from './BuddyRequirementReview';
 
 function cleanAssistantResponse(text: string): string {
   return text
@@ -23,7 +25,9 @@ const STARTER_PROMPTS = [
 export const AiAssistantDrawer: React.FC<{
   open: boolean;
   onClose: () => void;
-}> = ({ open, onClose }) => {
+  showStaffingChat: boolean;
+  pilotContext?: React.ComponentProps<typeof BuddyRequirementReview>;
+}> = ({ open, onClose, showStaffingChat, pilotContext }) => {
   const [messages, setMessages] = useState<ChatTurn[]>([
     {
       role: 'assistant',
@@ -92,12 +96,16 @@ export const AiAssistantDrawer: React.FC<{
     <Drawer
       open={open}
       onClose={onClose}
-      title="Assistant"
-      subtitle="General staffing workflow help · No candidate records transmitted"
+      title={BUDDY_NAME}
+      subtitle={BUDDY_POSITIONING}
       widthClass="max-w-[480px]"
     >
       <div className="flex flex-col h-full justify-between gap-4">
         <div ref={scrollRef} className="space-y-3 overflow-y-auto pr-1 flex-1">
+          <p className="text-sm text-[var(--text-secondary)]">{BUDDY_TAGLINE}</p>
+          {open && pilotContext && <BuddyRequirementReview {...pilotContext} />}
+          {!showStaffingChat && <p className="text-sm">No Buddy skills are available in this workspace yet.</p>}
+          {showStaffingChat && <>
           <div className="flex items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px] leading-[16px] text-[var(--text-secondary)]">
             <span>Suggestions only · No candidate records · 20 req/hr limit</span>
             {messages.length > 1 && (
@@ -153,9 +161,10 @@ export const AiAssistantDrawer: React.FC<{
               <span>{errorMsg}</span>
             </div>
           )}
+          </>}
         </div>
 
-        <form
+        {showStaffingChat && <form
           onSubmit={handleSend}
           className="pt-3 border-t border-[var(--border)] flex items-center gap-2"
         >
@@ -170,7 +179,7 @@ export const AiAssistantDrawer: React.FC<{
             <Send className="h-3.5 w-3.5" />
             Send
           </Button>
-        </form>
+        </form>}
       </div>
     </Drawer>
   );
