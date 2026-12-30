@@ -67,6 +67,7 @@ import {
   fetchSubmissions,
   submitCandidateRpc,
 } from '../../api/submissions';
+import { fetchRequirements } from '../../api/requirements';
 import {
   fetchInterviews,
   fetchMyPendingFeedback,
@@ -416,6 +417,11 @@ export const HqCandidateDetailPage: React.FC = () => {
   const [submitNotes, setSubmitNotes] = useState('');
   const [submitLoading, setSubmitLoading] = useState(false);
   const [dupReason, setDupReason] = useState<string | null>(null);
+  const [manualMapOpen, setManualMapOpen] = useState(false);
+  const [manualRequirementId, setManualRequirementId] = useState('');
+  const [manualRequirementSearch, setManualRequirementSearch] = useState('');
+  const [manualMapNotes, setManualMapNotes] = useState('');
+  const [manualMapLoading, setManualMapLoading] = useState(false);
 
   const [editOpen, setEditOpen] = useState(false);
   const [fullName, setFullName] = useState('');
@@ -504,6 +510,13 @@ export const HqCandidateDetailPage: React.FC = () => {
     queryKey: ['candidate_submissions', id],
     queryFn: () => fetchSubmissions({ candidateId: id!, page: 1, pageSize: 50 }),
     enabled: Boolean(id),
+  });
+
+  const { data: openRequirementsData, isLoading: openRequirementsLoading, error: openRequirementsError } = useQuery({
+    queryKey: ['candidate_manual_map_open_requirements'],
+    queryFn: () => fetchRequirements({ page: 1, pageSize: 1000, status: 'open', forVendor: false }),
+    enabled: manualMapOpen,
+    staleTime: 30_000,
   });
 
   const { data: auditData } = useQuery({
@@ -602,6 +615,37 @@ export const HqCandidateDetailPage: React.FC = () => {
       });
     } finally {
       setSubmitLoading(false);
+    }
+  };
+
+  const handleManualMapCandidate = async () => {
+    if (!cand || !manualRequirementId) return;
+    setManualMapLoading(true);
+    try {
+      const res = await submitCandidateRpc({
+        p_requirement_id: manualRequirementId,
+        p_candidate_id: cand.id,
+        p_notes: manualMapNotes.trim() || null,
+      });
+      if (res.status === 'duplicate') {
+        setDupReason(res.reason);
+        return;
+      }
+      setManualMapOpen(false);
+      setManualRequirementId('');
+      setManualRequirementSearch('');
+      setManualMapNotes('');
+      setActiveTab('submissions');
+      setDrawerSubmissionId(res.submission_id);
+      void queryClient.invalidateQueries({ queryKey: ['candidate_submissions', id] });
+      void queryClient.invalidateQueries({ queryKey: ['candidate_matches', id] });
+      toast(res.auto_rejected
+        ? { title: 'Submission automatically rejected', description: res.rejection_reason || 'Joining availability does not meet this requirement.', tone: 'error' }
+        : { title: 'Candidate mapped to requirement', tone: 'success' });
+    } catch (err) {
+      toast({ title: 'Could not map candidate', description: mapSupabaseError(err), tone: 'error' });
+    } finally {
+      setManualMapLoading(false);
     }
   };
 
@@ -750,6 +794,10 @@ export const HqCandidateDetailPage: React.FC = () => {
         } yrs experience`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => setManualMapOpen(true)}>
+              <Plus strokeWidth={1.5} className="h-3.5 w-3.5" />
+              Map to requirement
+            </Button>
             {activeResume && (<>
               <Button size="sm" variant="outline" disabled={resumeBusy} onClick={() => handleOpenResume()}>
                 View resume
@@ -1298,6 +1346,63 @@ export const HqCandidateDetailPage: React.FC = () => {
             </div>
           </div>
         )}
+      </Dialog>
+
+      <Dialog
+        open={manualMapOpen}
+        onClose={() => { if (!manualMapLoading) setManualMapOpen(false); }}
+        title="Map candidate to requirement"
+        description="Choose an open requirement to add this candidate to the normal review pipeline."
+        maxWidth="max-w-[640px]"
+      >
+        <div className="space-y-4">
+          <Input
+            label="Search open requirements"
+            placeholder="Search by requirement title"
+            value={manualRequirementSearch}
+            onChange={(event) => setManualRequirementSearch(event.target.value)}
+          />
+          {openRequirementsLoading ? (
+            <p className="text-sm text-[var(--text-secondary)]">Loading open requirements…</p>
+          ) : openRequirementsError ? (
+            <ErrorState message={`Could not load open requirements. ${mapSupabaseError(openRequirementsError)}`} />
+          ) : (() => {
+            const search = manualRequirementSearch.trim().toLowerCase();
+            const options = (openRequirementsData?.data || [])
+              .filter((requirement) => !search || `${requirement.title} ${requirement.organizations?.name || ''}`.toLowerCase().includes(search))
+              .map((requirement) => ({
+                value: requirement.id,
+                label: `${requirement.title} · ${requirement.organizations?.name || 'Client'}`,
+              }));
+            return options.length ? (
+              <Select
+                label="Open requirement"
+                value={manualRequirementId}
+                onChange={(event) => setManualRequirementId(event.target.value)}
+                options={[{ value: '', label: 'Select a requirement…' }, ...options]}
+              />
+            ) : (
+              <EmptyState
+                title="No open requirements found"
+                description={search ? 'Try a different title or clear the search.' : 'There are no open requirements available to map this candidate to.'}
+              />
+            );
+          })()}
+          <Textarea
+            label="Submission notes (optional)"
+            rows={3}
+            value={manualMapNotes}
+            onChange={(event) => setManualMapNotes(event.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={manualMapLoading} onClick={() => setManualMapOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleManualMapCandidate} loading={manualMapLoading} disabled={!manualRequirementId}>
+              Map and submit
+            </Button>
+          </div>
+        </div>
       </Dialog>
 
       <SubmissionDetailDrawer
