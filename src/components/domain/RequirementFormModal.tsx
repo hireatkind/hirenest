@@ -188,9 +188,7 @@ export const RequirementFormModal: React.FC<{
     initialMeta.notes || ''
   );
   const [contractNoticeIds, setContractNoticeIds] = useState<ContractNoticeId[]>(initialMeta.contractNoticeIds ?? []);
-  const availableContractNotices = contractNotices.filter(notice =>
-    employmentType === 'contract' && (notice.scope === 'Contract' || workMode === 'remote')
-  );
+  const availableContractNotices = workMode === 'remote' ? contractNotices : [];
   const [localCandidatesOnly, setLocalCandidatesOnly] = useState(initialMeta.localCandidatesOnly ?? false);
   const [joiningTimelineInput, setJoiningTimelineInput] = useState<string>(
     initialMeta.joiningTimeline || ''
