@@ -10,6 +10,7 @@ import {
 import { OnboardingFields } from "./OnboardingFields";
 import { Button, ErrorState, TableSkeleton } from "../ui/kit";
 import { useToast } from "../ui/Toast";
+import { mapSupabaseError } from "../../lib/errors";
 
 export function CandidateEmploymentPanel({
   candidateId,
@@ -59,7 +60,7 @@ export function CandidateEmploymentPanel({
     } catch (e) {
       toast({
         title: "Could not save employment details",
-        description: e instanceof Error ? e.message : String(e),
+        description: mapSupabaseError(e),
         tone: "error",
       });
     } finally {

@@ -105,6 +105,12 @@ const g = (scope: RecordScope, actions: PermissionAction[]): ModuleGrant => ({ s
 const SENSITIVE_HR = ['salary', 'bank_details', 'government_id', 'medical', 'performance_review'];
 const SENSITIVE_FIN = ['client_margin', 'vendor_payout', 'billing_rate'];
 const SENSITIVE_CONTACT = ['candidate_phone', 'candidate_email'];
+// Recruitment roles need candidate compensation and contract-rate details to
+// complete the candidate employment record; other sensitive fields stay hidden.
+const RECRUITMENT_RESTRICTED_FIELDS = [
+  ...SENSITIVE_HR.filter((field) => field !== 'salary'),
+  ...SENSITIVE_FIN.filter((field) => field !== 'billing_rate'),
+];
 
 /** Modules only a Platform Admin may ever grant (privilege-escalation guard). */
 export const PLATFORM_ADMIN_ONLY_MODULES: PermissionModule[] = [
@@ -185,7 +191,7 @@ export const DEFAULT_TEMPLATES: Record<StaffRole, StaffAccess> = {
   },
   admin_recruiter: {
     role: 'admin_recruiter',
-    restrictedFields: [...SENSITIVE_HR, ...SENSITIVE_FIN],
+    restrictedFields: [...RECRUITMENT_RESTRICTED_FIELDS],
     permissions: {
       requirements: g('organisation', ['view', 'create', 'edit', 'approve', 'assign', 'reassign']),
       candidates: g('organisation', ['view', 'create', 'edit', 'approve', 'assign', 'reassign', 'export']),
@@ -198,7 +204,7 @@ export const DEFAULT_TEMPLATES: Record<StaffRole, StaffAccess> = {
   },
   recruiter: {
     role: 'recruiter',
-    restrictedFields: [...SENSITIVE_HR, ...SENSITIVE_FIN],
+    restrictedFields: [...RECRUITMENT_RESTRICTED_FIELDS],
     permissions: {
       requirements: g('assigned', ['view']),
       candidates: g('assigned', ['view', 'create', 'edit']),
