@@ -202,6 +202,7 @@ export const RequirementFormModal: React.FC<{
   const [currency, setCurrency] = useState<string>(initialMeta.baseCurrency || 'INR');
 
   const [fieldErrors, setFieldErrors] = useState< Partial<Record<string, string>> >({});
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const [skills, setSkills] = useState<string[]>(initialRequirement?.skills || []);
   const [skillsError, setSkillsError] = useState<string | null>(null);
@@ -510,6 +511,7 @@ export const RequirementFormModal: React.FC<{
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError(null);
 
     const expParsed = parseExperienceInput(expInput);
     if ('error' in expParsed) {
@@ -724,9 +726,33 @@ export const RequirementFormModal: React.FC<{
       onSaved(savedReq);
       onClose();
     } catch (err) {
+      const errorMessage = err && typeof err === 'object' && 'message' in err
+        ? String((err as { message?: unknown }).message || '')
+        : err instanceof Error ? err.message : String(err || '');
+      const constraint = errorMessage.match(/constraint ["']?([a-z0-9_]+)["']?/i)?.[1]?.toLowerCase() || '';
+      const constraintField: Record<string, { key: string; label: string }> = {
+        requirements_title_check: { key: 'title', label: 'Requirement title' },
+        requirements_description_check: { key: 'description', label: 'Description' },
+        requirements_min_experience_check: { key: 'experience', label: 'Experience' },
+        requirements_max_experience_check: { key: 'experience', label: 'Experience' },
+        requirements_check: { key: 'experience', label: 'Experience range' },
+        requirements_openings_check: { key: 'openings', label: 'Openings' },
+        requirements_submission_sla_hours_check: { key: 'submission_sla_hours', label: 'SLA hours' },
+        requirements_vendor_charge_pct_check: { key: 'vendor_charge_pct', label: 'Vendor service fee' },
+      };
+      const invalidField = constraintField[constraint];
+      if (invalidField) {
+        const message = `${invalidField.label} does not meet the allowed value range.`;
+        setFieldErrors((previous) => ({ ...previous, [invalidField.key]: message }));
+        setSaveError(`Please check ${invalidField.label}.`);
+      } else {
+        setSaveError(mapSupabaseError(err));
+      }
       toast({
         title: 'Could not save requirement',
-        description: mapSupabaseError(err),
+        description: invalidField
+          ? `${invalidField.label} does not meet the allowed value range.`
+          : mapSupabaseError(err),
         tone: 'error',
       });
     } finally {
@@ -1453,14 +1479,26 @@ export const RequirementFormModal: React.FC<{
           />
         </div>
         {canConfigureRequirementCommission(role, isEditing) ? (
-          <RequirementCommissionFields
-            role={role}
-            isEditing={isEditing}
-            currency={currency}
-            legacyFee={initialRequirement?.vendor_charge_pct}
-            value={commercial}
-            onChange={setCommercial}
-          />
+          <div>
+            <RequirementCommissionFields
+              role={role}
+              isEditing={isEditing}
+              currency={currency}
+              legacyFee={initialRequirement?.vendor_charge_pct}
+              value={commercial}
+              onChange={(next) => {
+                setCommercial(next);
+                if (fieldErrors.vendor_charge_pct) {
+                  setFieldErrors((previous) => ({ ...previous, vendor_charge_pct: undefined }));
+                }
+              }}
+            />
+            {fieldErrors.vendor_charge_pct && (
+              <p role="alert" className="mt-1 text-xs text-[var(--status-danger)]">
+                {fieldErrors.vendor_charge_pct}
+              </p>
+            )}
+          </div>
         ) : initialRequirement ? <VendorCommercialSummary requirement={initialRequirement} /> : null}
 
         {/* Budget Unit Selection (annual, monthly, or hourly) & Financial Governance */}
@@ -1757,6 +1795,12 @@ export const RequirementFormModal: React.FC<{
             </div>
           )}
         </div>
+
+        {saveError && (
+          <p role="alert" className="rounded-md border border-[var(--status-danger)] bg-[var(--status-danger-bg)] px-3 py-2 text-sm text-[var(--status-danger)]">
+            {saveError}
+          </p>
+        )}
 
         <div className="flex justify-end gap-2 pt-3 border-t border-[var(--border)]">
           <Button type="button" variant="outline" onClick={onClose}>
